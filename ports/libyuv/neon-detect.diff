@@ -1,7 +1,16 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 77e0527f..b2b09d4a 100644
+index 77e0527f..4c72121f 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
+@@ -86,7 +86,7 @@ if(LOONGARCH64MATCH GREATER "-1")
+   set(LOONGARCH64 1)
+ endif()
+ 
+-if(NOT MSVC)
++if(NOT MSVC OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
+   string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" arch_lowercase)
+ 
+   if(arch_lowercase MATCHES "^arm" AND NOT arch_lowercase STREQUAL "arm64")
 @@ -102,20 +102,39 @@ if(NOT MSVC)
    endif()
  
