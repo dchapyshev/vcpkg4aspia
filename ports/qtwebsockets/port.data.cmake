@@ -1,3 +1,3 @@
-set(qtwebsockets_HASH "2a65e5076759fe7cc0d9f66bc689a6644842f78388d08968f6e3890bd500c4ebead3e970c248e8d805ee6f69eae3e77fdb3386f678c509beebd784944192c31e")
-set(qtwebsockets_URL "https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtwebsockets-everywhere-src-6.11.2.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.11/6.11.2/submodules/qtwebsockets-everywhere-src-6.11.2.tar.xz")
-set(qtwebsockets_FILENAME "qtwebsockets-everywhere-src-6.11.2.tar.xz")
+set(qtwebsockets_HASH "6a130db0b0d62559c64c882b27b9d4fdadb303c9fbfd90bd308cc1a8f2501ea28e61024550eab4f6182cda196f5fdf56abfdb79220c5f0d8b1a5edbd440fdb58")
+set(qtwebsockets_URL "https://download.qt.io/archive/qt/6.12/6.12.1/submodules/qtwebsockets-everywhere-src-6.12.1.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.12/6.12.1/submodules/qtwebsockets-everywhere-src-6.12.1.tar.xz")
+set(qtwebsockets_FILENAME "qtwebsockets-everywhere-src-6.12.1.tar.xz")

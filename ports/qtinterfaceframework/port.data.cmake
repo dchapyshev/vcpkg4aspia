@@ -1,3 +1,3 @@
-set(qtinterfaceframework_HASH "58dc013bd86bc6ecada4a82de475cae48ec54924e74502e27cf9cbc3798b243026733830c68d0f4d5263f3a2ce231cd632c1358793aa8859b6752ac20f87f42c")
-set(qtinterfaceframework_URL "https://github.com/qt/qtinterfaceframework/archive/v6.11.2.tar.gz")
-set(qtinterfaceframework_FILENAME "qt-qtinterfaceframework-v6.11.2.tar.gz")
+set(qtinterfaceframework_HASH "7bcf6b933c98a56ccbdcc1ddce2f89161c9296329526a5ccf791ea887bdf1eeee842ed31400f5fb3c0eefe33d68c907589b69178157ede791738efd8dd0fce6c")
+set(qtinterfaceframework_URL "https://github.com/qt/qtinterfaceframework/archive/v6.12.1.tar.gz")
+set(qtinterfaceframework_FILENAME "qt-qtinterfaceframework-v6.12.1.tar.gz")

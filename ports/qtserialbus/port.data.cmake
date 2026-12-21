@@ -1,3 +1,3 @@
-set(qtserialbus_HASH "7a81dd4229beffb897570aedde599c3fefa6eabdd86a3b1cbd83bad2c8dbb489353bb01b720f6477e95a7c524210177ea562c93d2a0ec61b34e81f3c295157de")
-set(qtserialbus_URL "https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtserialbus-everywhere-src-6.11.2.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.11/6.11.2/submodules/qtserialbus-everywhere-src-6.11.2.tar.xz")
-set(qtserialbus_FILENAME "qtserialbus-everywhere-src-6.11.2.tar.xz")
+set(qtserialbus_HASH "37ad1d9612ee404e11b939b89c78b208087807ffaf5c2e712fb393ef3dd6af49ce806fce75dbcdce1a2ae57062701733fef490a5d94a682e2a359d040fd61a5b")
+set(qtserialbus_URL "https://download.qt.io/archive/qt/6.12/6.12.1/submodules/qtserialbus-everywhere-src-6.12.1.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.12/6.12.1/submodules/qtserialbus-everywhere-src-6.12.1.tar.xz")
+set(qtserialbus_FILENAME "qtserialbus-everywhere-src-6.12.1.tar.xz")

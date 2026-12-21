@@ -1,3 +1,3 @@
-set(qtspeech_HASH "f35c2380ea053910e4acfafd6359cab37f7c5295d9a96ca2c85b0ee3d21f7830b7a4dff1f9f4b87cf8ed1f0efb609b83f40a6f311cea31ec1f3414a72ab27d5c")
-set(qtspeech_URL "https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtspeech-everywhere-src-6.11.2.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.11/6.11.2/submodules/qtspeech-everywhere-src-6.11.2.tar.xz")
-set(qtspeech_FILENAME "qtspeech-everywhere-src-6.11.2.tar.xz")
+set(qtspeech_HASH "9106e9ab0414fc687df3da8eb9b65ac165a3dc037ac44ec9b8818ae872b909f1dcc59b0070d9e8c5e03702f76b113ca2cd1c59701fee4ea3b05a5eb5c70e2cde")
+set(qtspeech_URL "https://download.qt.io/archive/qt/6.12/6.12.1/submodules/qtspeech-everywhere-src-6.12.1.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.12/6.12.1/submodules/qtspeech-everywhere-src-6.12.1.tar.xz")
+set(qtspeech_FILENAME "qtspeech-everywhere-src-6.12.1.tar.xz")

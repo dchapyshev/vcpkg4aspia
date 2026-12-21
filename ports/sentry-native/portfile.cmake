@@ -1,7 +1,7 @@
 vcpkg_download_distfile(ARCHIVE
     URLS "https://github.com/getsentry/sentry-native/releases/download/${VERSION}/sentry-native.zip"
     FILENAME "sentry-native-${VERSION}.zip"
-    SHA512 257d609ffef17ee2f586a3a9cf21bf05b042c43495f2da02b2f31d77c44c6438927838d7da9a53a20dd2343a240719e3cd366fe2304c34141f377d432539e607
+    SHA512 6321f63c32cc583442a0aeb3b3525029a4eff6b839cfb9471b828888e93b4f874235d25379f5c76057e1caa58fc9b40f8751f663bccfbbc6a96346626cadb397
 )
 
 vcpkg_extract_source_archive(
@@ -13,6 +13,7 @@ vcpkg_extract_source_archive(
         fix-wer-define.patch
         fix-usage-runtime.patch
         fix-cmake4.patch
+        fix-static-zlib-lookup.patch
 )
 file(REMOVE_RECURSE "${SOURCE_PATH}/external/crashpad/third_party/zlib/zlib")
 
@@ -73,7 +74,7 @@ if(VCPKG_LIBRARY_LINKAGE STREQUAL "static")
     vcpkg_replace_string(
         "${CURRENT_PACKAGES_DIR}/include/sentry.h"
         "#define SENTRY_H_INCLUDED"
-        "#define SENTRY_H_INCLUDED\n\n#define SENTRY_BUILD_STATIC"
+        "#define SENTRY_H_INCLUDED\n\n#ifndef SENTRY_BUILD_STATIC\n#define SENTRY_BUILD_STATIC 1\n#endif"
     )
 endif()
 

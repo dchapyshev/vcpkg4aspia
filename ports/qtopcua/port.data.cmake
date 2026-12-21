@@ -1,3 +1,3 @@
-set(qtopcua_HASH "6bdf068f1a79bc6d03cf28cdd9257fae583a1b4d87367d00e558cd148704fa6c190498fb0ba53b2e8356618cbf590b3c4aee18bb8371add7de7cc3250225637a")
-set(qtopcua_URL "https://github.com/qt/qtopcua/archive/v6.11.2.tar.gz")
-set(qtopcua_FILENAME "qt-qtopcua-v6.11.2.tar.gz")
+set(qtopcua_HASH "c14ddd223bee22555182245dc618f7f566f4102171858ce5d01c125463618041f317d0d6ab4ee9d9d4e9cfeddf11fc9daaaf7cbb4f021f33fd34f686c503995b")
+set(qtopcua_URL "https://github.com/qt/qtopcua/archive/v6.12.1.tar.gz")
+set(qtopcua_FILENAME "qt-qtopcua-v6.12.1.tar.gz")

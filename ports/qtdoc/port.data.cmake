@@ -1,3 +1,3 @@
-set(qtdoc_HASH "3b30552f51e33b7aa503822c9e96895cf875664fb0a1309fe356c77e0a26dd1c41950c3c36d997c6e2d959f26376545b875f0ccd52d49fc0f9cfb5c5ba835529")
-set(qtdoc_URL "https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtdoc-everywhere-src-6.11.2.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.11/6.11.2/submodules/qtdoc-everywhere-src-6.11.2.tar.xz")
-set(qtdoc_FILENAME "qtdoc-everywhere-src-6.11.2.tar.xz")
+set(qtdoc_HASH "7022f938b56bd56e37bc30ce9efcec79b7b67c5c3c30bffe779069d3a7d5c20af0bc3285f10fb0af5d68fdc610aef49b7d247f7a3aa1a114fe94bee107496f43")
+set(qtdoc_URL "https://download.qt.io/archive/qt/6.12/6.12.1/submodules/qtdoc-everywhere-src-6.12.1.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.12/6.12.1/submodules/qtdoc-everywhere-src-6.12.1.tar.xz")
+set(qtdoc_FILENAME "qtdoc-everywhere-src-6.12.1.tar.xz")

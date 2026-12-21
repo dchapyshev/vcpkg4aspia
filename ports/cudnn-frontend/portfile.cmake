@@ -1,15 +1,15 @@
+set(VCPKG_BUILD_TYPE release) # header only, INTERFACE library
+
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO NVIDIA/cudnn-frontend
-    REF "v${VERSION}"
-    SHA512 20c369bcf31c3aa11909d2509d31bc147c9752f630855394d76524cc8be9dc95865e722015784af404aa22534fbac1362cad427e94f28611730817dfe211936e
+    REF "${VERSION}"
+    SHA512 731253d96d7e3d147a13bb2edb61fb5e3c807e1a04cdce171da481f8bc720e3a9c23283b4154c1b9775d1f81483e492c5e3e42df4a5bb7f019f4698bbfb017b4
     HEAD_REF main
     PATCHES
         fix-dependencies.patch
 )
 file(REMOVE_RECURSE "${SOURCE_PATH}/include/cudnn_frontend/thirdparty")
-
-set(VCPKG_BUILD_TYPE release) # header only, INTERFACE library
 
 vcpkg_find_cuda(OUT_CUDA_TOOLKIT_ROOT cuda_toolkit_root)
 

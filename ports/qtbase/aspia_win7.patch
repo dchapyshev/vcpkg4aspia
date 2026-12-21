@@ -1,49 +1,8 @@
- src/corelib/CMakeLists.txt                         |   4 +-
- src/corelib/global/qlegacyshims_win_p.h            | 482 +++++++++++++++++++++
- src/corelib/io/qstandardpaths_win.cpp              |   8 +-
- src/corelib/kernel/qeventdispatcher_win.cpp        |   9 +-
- src/corelib/kernel/qfunctions_win.cpp              |  10 +-
- src/corelib/text/qlocale_win.cpp                   |  21 +-
- src/corelib/text/qstringconverter.cpp              |   9 +-
- src/corelib/thread/qfutex_p.h                      |   2 -
- src/corelib/thread/qmutex.cpp                      |   4 +-
- src/corelib/thread/qmutex.h                        |   2 +-
- src/corelib/thread/qmutex_p.h                      |   2 +
- src/corelib/thread/qmutex_win.cpp                  |  30 ++
- src/corelib/thread/qthread_win.cpp                 | 124 ++++--
- src/gui/rhi/qdxgihdrinfo.cpp                       |  18 +-
- src/gui/rhi/qdxgivsyncservice.cpp                  |   9 +-
- src/gui/rhi/qrhid3d11.cpp                          | 195 ++++++++-
- src/gui/rhi/qrhid3d11_p.h                          |   3 +-
- src/gui/rhi/qrhid3d12.cpp                          |  52 ++-
- src/gui/text/windows/qwindowsfontdatabasebase.cpp  |   9 +-
- src/network/kernel/qdnslookup_win.cpp              | 120 +++--
- src/plugins/platforms/direct2d/CMakeLists.txt      |   1 +
- src/plugins/platforms/windows/CMakeLists.txt       |   1 +
- src/plugins/platforms/windows/qwin10helpers.cpp    |  32 +-
- src/plugins/platforms/windows/qwindowscontext.cpp  | 181 +++++++-
- src/plugins/platforms/windows/qwindowscontext.h    |  93 ++++
- src/plugins/platforms/windows/qwindowsdrag.cpp     |   2 +-
- .../platforms/windows/qwindowsintegration.cpp      |   8 +-
- .../platforms/windows/qwindowskeymapper.cpp        |  12 +-
- .../platforms/windows/qwindowspointerhandler.cpp   |  17 +-
- src/plugins/platforms/windows/qwindowsscreen.cpp   |   7 +-
- src/plugins/platforms/windows/qwindowstheme.cpp    |  80 +++-
- src/plugins/platforms/windows/qwindowswindow.cpp   |  28 +-
- .../uiautomation/qwindowsuiaaccessibility.cpp      |   9 +-
- .../uiautomation/qwindowsuiamainprovider.cpp       |  29 +-
- .../windows/uiautomation/qwindowsuiawrapper_p.cpp  | 105 +++++
- .../windows/uiautomation/qwindowsuiawrapper_p.h    |  62 +++
- .../styles/modernwindows/qwindowsvistastyle.cpp    |  16 +
- .../styles/modernwindows/qwindowsvistastyle_p_p.h  |   1 +
- src/widgets/styles/qwindowsstyle.cpp               |  37 +-
- 39 files changed, 1623 insertions(+), 211 deletions(-)
-
 diff --git a/src/corelib/CMakeLists.txt b/src/corelib/CMakeLists.txt
-index 36fbfede..4f5be0fe 100644
+index bf06d55..a3d1059 100644
 --- a/src/corelib/CMakeLists.txt
 +++ b/src/corelib/CMakeLists.txt
-@@ -558,7 +558,7 @@ qt_internal_extend_target(Core CONDITION QT_FEATURE_animation
+@@ -634,7 +634,7 @@ endif()
  # from the wrong DLL at runtime and crash!
  qt_internal_extend_target(Core CONDITION QT_FEATURE_thread AND WIN32
      SOURCES
@@ -52,7 +11,7 @@ index 36fbfede..4f5be0fe 100644
          thread/qwaitcondition_win.cpp
      LIBRARIES
          synchronization
-@@ -571,6 +571,7 @@ qt_internal_extend_target(Core CONDITION CYGWIN
+@@ -647,6 +647,7 @@ qt_internal_extend_target(Core CONDITION CYGWIN
  
  qt_internal_extend_target(Core CONDITION WIN32
      SOURCES
@@ -60,9 +19,9 @@ index 36fbfede..4f5be0fe 100644
          global/qoperatingsystemversion_win.cpp global/qoperatingsystemversion_win_p.h
          global/qt_windows.h
          io/qfilesystemengine_win.cpp
-@@ -1482,6 +1483,7 @@ qt_internal_extend_target(Core CONDITION QT_FEATURE_ctf
+@@ -1647,6 +1648,7 @@ qt_internal_extend_target(Core CONDITION QT_FEATURE_ctf
+ # This file is included by qmutex.cpp
  set_source_files_properties(
-     thread/qmutex_mac.cpp
      thread/qmutex_unix.cpp
 +    thread/qmutex_win.cpp
      PROPERTIES HEADER_FILE_ONLY ON)
@@ -70,7 +29,7 @@ index 36fbfede..4f5be0fe 100644
  # Remove QT_NO_CAST_TO_ASCII to ensure that the symbols are included in the library.
 diff --git a/src/corelib/global/qlegacyshims_win_p.h b/src/corelib/global/qlegacyshims_win_p.h
 new file mode 100644
-index 00000000..55e6620f
+index 0000000..55e6620
 --- /dev/null
 +++ b/src/corelib/global/qlegacyshims_win_p.h
 @@ -0,0 +1,482 @@
@@ -557,8 +516,30 @@ index 00000000..55e6620f
 +
 +#endif // QLEGACYSHIMS_P_H
 \ No newline at end of file
+diff --git a/src/corelib/global/qlogging.cpp b/src/corelib/global/qlogging.cpp
+index 714005f..63b6139 100644
+--- a/src/corelib/global/qlogging.cpp
++++ b/src/corelib/global/qlogging.cpp
+@@ -221,10 +221,16 @@ static bool qt_append_thread_name_to(QString &message)
+     return false;
+ }
+ #elif defined(Q_OS_WIN)
++typedef HRESULT (WINAPI *GetThreadDescriptionFunc)(HANDLE, PWSTR *);
+ static bool qt_append_thread_name_to(QString &message)
+ {
++    static GetThreadDescriptionFunc pGetThreadDescription = reinterpret_cast<GetThreadDescriptionFunc>(
++        reinterpret_cast<QFunctionPointer>(
++            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription")));
++    if (!pGetThreadDescription)
++        return false; // Not available on this system
+     PWSTR description = nullptr;
+-    HRESULT hr = GetThreadDescription(GetCurrentThread(), &description);
++    HRESULT hr = pGetThreadDescription(GetCurrentThread(), &description);
+     std::unique_ptr<WCHAR, decltype(&LocalFree)> descriptionOwner(description, &LocalFree);
+     if (SUCCEEDED(hr)) {
+         QStringView threadName(description);
 diff --git a/src/corelib/io/qstandardpaths_win.cpp b/src/corelib/io/qstandardpaths_win.cpp
-index c6471bf7..c4cb95ae 100644
+index c6471bf..c4cb95a 100644
 --- a/src/corelib/io/qstandardpaths_win.cpp
 +++ b/src/corelib/io/qstandardpaths_win.cpp
 @@ -13,6 +13,7 @@
@@ -596,11 +577,11 @@ index c6471bf7..c4cb95ae 100644
      // The GetSidSubAuthorityCount return-code is undefined on failure, so
      // there's no point in checking before dereferencing
 diff --git a/src/corelib/kernel/qeventdispatcher_win.cpp b/src/corelib/kernel/qeventdispatcher_win.cpp
-index 30eef9ff..da521f29 100644
+index 50fed9a..6b48c1e 100644
 --- a/src/corelib/kernel/qeventdispatcher_win.cpp
 +++ b/src/corelib/kernel/qeventdispatcher_win.cpp
-@@ -368,10 +368,15 @@ void QEventDispatcherWin32Private::registerTimer(WinTimerInfo *t)
-         ok = t->fastTimerId;
+@@ -374,10 +374,15 @@ void QEventDispatcherWin32Private::registerTimer(WinTimerInfo *t)
+                      "downgrading to a coarse one...", interval);
      }
  
 -    if (!ok) {
@@ -618,10 +599,10 @@ index 30eef9ff..da521f29 100644
          ok = SetTimer(internalHwnd, t->timerId, interval, nullptr);
  
 diff --git a/src/corelib/kernel/qfunctions_win.cpp b/src/corelib/kernel/qfunctions_win.cpp
-index 4c057cdb..3c5b32ce 100644
+index 377ed67..5eff2d8 100644
 --- a/src/corelib/kernel/qfunctions_win.cpp
 +++ b/src/corelib/kernel/qfunctions_win.cpp
-@@ -61,10 +61,15 @@ void qt_win_ensureComInitializedOnThisThread()
+@@ -60,10 +60,15 @@ void qt_win_ensureComInitializedOnThisThread()
  */
  bool qt_win_hasPackageIdentity()
  {
@@ -638,7 +619,7 @@ index 4c057cdb..3c5b32ce 100644
          case ERROR_INSUFFICIENT_BUFFER:
              return true;
          case APPMODEL_ERROR_NO_PACKAGE:
-@@ -78,6 +83,9 @@ bool qt_win_hasPackageIdentity()
+@@ -77,6 +82,9 @@ bool qt_win_hasPackageIdentity()
  #else
      return false;
  #endif
@@ -649,7 +630,7 @@ index 4c057cdb..3c5b32ce 100644
  
  QT_END_NAMESPACE
 diff --git a/src/corelib/text/qlocale_win.cpp b/src/corelib/text/qlocale_win.cpp
-index 67dc7a21..a358dd76 100644
+index 94ae828..087d5cf 100644
 --- a/src/corelib/text/qlocale_win.cpp
 +++ b/src/corelib/text/qlocale_win.cpp
 @@ -18,6 +18,7 @@
@@ -660,7 +641,7 @@ index 67dc7a21..a358dd76 100644
  
  #if QT_CONFIG(cpp_winrt)
  #   include <QtCore/private/qt_winrtbase_p.h>
-@@ -742,16 +743,18 @@ QVariant QSystemLocalePrivate::uiLanguages()
+@@ -741,16 +742,18 @@ QVariant QSystemLocalePrivate::uiLanguages()
  {
      QStringList result;
  #if QT_CONFIG(cpp_winrt)
@@ -689,7 +670,7 @@ index 67dc7a21..a358dd76 100644
      // mingw and clang still have to use Win32 API
      unsigned long cnt = 0;
 diff --git a/src/corelib/text/qstringconverter.cpp b/src/corelib/text/qstringconverter.cpp
-index fd589ba8..4a38630a 100644
+index 4886527..308c0cc 100644
 --- a/src/corelib/text/qstringconverter.cpp
 +++ b/src/corelib/text/qstringconverter.cpp
 @@ -23,14 +23,7 @@
@@ -709,7 +690,7 @@ index fd589ba8..4a38630a 100644
  #ifdef Q_OS_WIN
  #include <qt_windows.h>
 diff --git a/src/corelib/thread/qfutex_p.h b/src/corelib/thread/qfutex_p.h
-index b193811d..8ebd2f89 100644
+index b193811..8ebd2f8 100644
 --- a/src/corelib/thread/qfutex_p.h
 +++ b/src/corelib/thread/qfutex_p.h
 @@ -41,8 +41,6 @@ QT_END_NAMESPACE
@@ -722,10 +703,10 @@ index b193811d..8ebd2f89 100644
  QT_BEGIN_NAMESPACE
  namespace QtFutex = QtDummyFutex;
 diff --git a/src/corelib/thread/qmutex.cpp b/src/corelib/thread/qmutex.cpp
-index 719849fa..3e614c2b 100644
+index 5f92022..29644f1 100644
 --- a/src/corelib/thread/qmutex.cpp
 +++ b/src/corelib/thread/qmutex.cpp
-@@ -843,7 +843,7 @@ void QBasicMutex::unlockInternal(void *copy) noexcept
+@@ -847,7 +847,7 @@ void QBasicMutex::unlockInternal(void *copy) noexcept
      Q_ASSERT(copy); //we must be locked
      Q_ASSERT(copy != dummyLocked()); // testAndSetRelease(dummyLocked(), 0) failed
  
@@ -734,35 +715,35 @@ index 719849fa..3e614c2b 100644
      // these platforms always have futex and have never called this function
      // from inline code
      Q_UNREACHABLE();
-@@ -948,6 +948,8 @@ QT_END_NAMESPACE
+@@ -950,6 +950,8 @@ QT_END_NAMESPACE
+ 
+ #if defined(QT_ALWAYS_USE_FUTEX)
  // nothing
- #elif defined(Q_OS_DARWIN)
- #  include "qmutex_mac.cpp"
 +#elif defined(Q_OS_WIN)
 +#  include "qmutex_win.cpp"
  #else
  #  include "qmutex_unix.cpp"
  #endif
 diff --git a/src/corelib/thread/qmutex.h b/src/corelib/thread/qmutex.h
-index 5753d9fa..f7ad4d44 100644
+index 5c85697..dbe51ce 100644
 --- a/src/corelib/thread/qmutex.h
 +++ b/src/corelib/thread/qmutex.h
 @@ -25,7 +25,7 @@ class QT6_ONLY(Q_CORE_EXPORT) QBasicMutex
      Q_DISABLE_COPY_MOVE(QBasicMutex)
  protected:
      static constexpr bool FutexAlwaysAvailable =
--#if defined(Q_OS_FREEBSD) || defined(Q_OS_LINUX) || defined(Q_OS_WIN) // these platforms use futex
-+#if defined(Q_OS_FREEBSD) || defined(Q_OS_LINUX) // these platforms use futex
+-#if defined(Q_OS_FREEBSD) || defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_APPLE) // these platforms use futex
++#if defined(Q_OS_FREEBSD) || defined(Q_OS_LINUX) || defined(Q_OS_APPLE) // these platforms use futex
              true
  #else
              false
 diff --git a/src/corelib/thread/qmutex_p.h b/src/corelib/thread/qmutex_p.h
-index 8a7b4d89..b79a4b35 100644
+index de04ba6..470de27 100644
 --- a/src/corelib/thread/qmutex_p.h
 +++ b/src/corelib/thread/qmutex_p.h
-@@ -88,6 +88,8 @@ public:
-     semaphore_t mach_semaphore;
- #elif defined(Q_OS_UNIX)
+@@ -84,6 +84,8 @@ public:
+     //platform specific stuff
+ #if defined(Q_OS_UNIX)
      sem_t semaphore;
 +#elif defined(Q_OS_WIN)
 +    Qt::HANDLE event;
@@ -771,7 +752,7 @@ index 8a7b4d89..b79a4b35 100644
  
 diff --git a/src/corelib/thread/qmutex_win.cpp b/src/corelib/thread/qmutex_win.cpp
 new file mode 100644
-index 00000000..ce4a2647
+index 0000000..ce4a264
 --- /dev/null
 +++ b/src/corelib/thread/qmutex_win.cpp
 @@ -0,0 +1,30 @@
@@ -807,10 +788,10 @@ index 00000000..ce4a2647
 +QT_END_NAMESPACE
 \ No newline at end of file
 diff --git a/src/corelib/thread/qthread_win.cpp b/src/corelib/thread/qthread_win.cpp
-index f53e488a..48d2a546 100644
+index 1d0dbb8..6e83622 100644
 --- a/src/corelib/thread/qthread_win.cpp
 +++ b/src/corelib/thread/qthread_win.cpp
-@@ -127,6 +127,62 @@ void QAdoptedThread::init()
+@@ -139,6 +139,62 @@ void QAdoptedThread::init()
      d_func()->handle = GetCurrentThread();
  }
  
@@ -873,7 +854,7 @@ index f53e488a..48d2a546 100644
  /**************************************************************************
   ** QThreadPrivate
   *************************************************************************/
-@@ -169,21 +225,7 @@ unsigned int __stdcall QT_ENSURE_STACK_ALIGNED_FOR_SSE QThreadPrivate::start(voi
+@@ -182,21 +238,7 @@ unsigned int __stdcall QT_ENSURE_STACK_ALIGNED_FOR_SSE QThreadPrivate::start(voi
      QString threadName = std::exchange(thr->d_func()->objectName, {});
      if (Q_LIKELY(threadName.isEmpty()))
          threadName = QString::fromUtf8(thr->metaObject()->className());
@@ -896,7 +877,7 @@ index f53e488a..48d2a546 100644
  
      emit thr->started(QThread::QPrivateSignal());
      QThread::setTerminationEnabled(true);
-@@ -199,29 +241,35 @@ void QThreadPrivate::setQualityOfServiceLevel(QThread::QualityOfService qosLevel
+@@ -212,29 +254,35 @@ void QThreadPrivate::setQualityOfServiceLevel(QThread::QualityOfService qosLevel
      serviceLevel = qosLevel;
  
  #if (_WIN32_WINNT >= _WIN32_WINNT_WIN10_RS3)
@@ -956,10 +937,10 @@ index f53e488a..48d2a546 100644
  #endif
  }
 diff --git a/src/gui/rhi/qdxgihdrinfo.cpp b/src/gui/rhi/qdxgihdrinfo.cpp
-index 023ca654..bc641afa 100644
+index f11e6cd..602aa58 100644
 --- a/src/gui/rhi/qdxgihdrinfo.cpp
 +++ b/src/gui/rhi/qdxgihdrinfo.cpp
-@@ -8,7 +8,14 @@ QT_BEGIN_NAMESPACE
+@@ -10,7 +10,14 @@ QT_BEGIN_NAMESPACE
  
  QDxgiHdrInfo::QDxgiHdrInfo()
  {
@@ -975,7 +956,7 @@ index 023ca654..bc641afa 100644
      if (FAILED(hr)) {
          qWarning("QDxgiHdrInfo: CreateDXGIFactory2 failed: %s", qPrintable(QSystemError::windowsComString(hr)));
          return;
-@@ -22,7 +29,14 @@ QDxgiHdrInfo::QDxgiHdrInfo()
+@@ -24,7 +31,14 @@ QDxgiHdrInfo::QDxgiHdrInfo()
  
  QDxgiHdrInfo::QDxgiHdrInfo(LUID luid)
  {
@@ -992,10 +973,10 @@ index 023ca654..bc641afa 100644
          qWarning("QDxgiHdrInfo: CreateDXGIFactory2 failed: %s", qPrintable(QSystemError::windowsComString(hr)));
          return;
 diff --git a/src/gui/rhi/qdxgivsyncservice.cpp b/src/gui/rhi/qdxgivsyncservice.cpp
-index 5f9b39f8..7db58acf 100644
+index 7f98591..8e50f5b 100644
 --- a/src/gui/rhi/qdxgivsyncservice.cpp
 +++ b/src/gui/rhi/qdxgivsyncservice.cpp
-@@ -182,7 +182,14 @@ void QDxgiVSyncService::refAdapter(LUID luid)
+@@ -187,7 +187,14 @@ void QDxgiVSyncService::refAdapter(LUID luid)
          return;
  
      if (!dxgiFactory) {
@@ -1012,10 +993,10 @@ index 5f9b39f8..7db58acf 100644
              disableService = true;
              qWarning("QDxgiVSyncService: CreateDXGIFactory2 failed: %s", qPrintable(QSystemError::windowsComString(hr)));
 diff --git a/src/gui/rhi/qrhid3d11.cpp b/src/gui/rhi/qrhid3d11.cpp
-index ed1a79bd..04c021cc 100644
+index 05922c7..db35a7f 100644
 --- a/src/gui/rhi/qrhid3d11.cpp
 +++ b/src/gui/rhi/qrhid3d11.cpp
-@@ -12,6 +12,8 @@
+@@ -13,6 +13,8 @@
  
  #include <cstdio>
  
@@ -1024,7 +1005,7 @@ index ed1a79bd..04c021cc 100644
  QT_BEGIN_NAMESPACE
  
  using namespace Qt::StringLiterals;
-@@ -184,13 +186,29 @@ inline Int aligned(Int v, Int byteAlign)
+@@ -185,13 +187,29 @@ inline Int aligned(Int v, Int byteAlign)
  
  static IDXGIFactory1 *createDXGIFactory2()
  {
@@ -1059,7 +1040,7 @@ index ed1a79bd..04c021cc 100644
      return result;
  }
  
-@@ -5262,8 +5280,173 @@ bool QRhiD3D11::ensureDirectCompositionDevice()
+@@ -5366,8 +5384,172 @@ bool QRhiD3D11::ensureDirectCompositionDevice()
  static const DXGI_FORMAT DEFAULT_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
  static const DXGI_FORMAT DEFAULT_SRGB_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
  
@@ -1211,8 +1192,7 @@ index ed1a79bd..04c021cc 100644
 +    rtD->d.pixelSize = pixelSize;
 +    rtD->d.dpr = float(window->devicePixelRatio());
 +    rtD->d.sampleCount = int(sampleDesc.Count);
-+    rtD->d.colorAttCount = 1;
-+    rtD->d.dsAttCount = m_depthStencil ? 1 : 0;
++    rtD->d.views.setFrom(1, &backBufferRtv, ds ? ds->dsv : nullptr);
 +
 +    if (rhiD->rhiFlags.testFlag(QRhi::EnableTimestamps))
 +        timestamps.prepare(rhiD);
@@ -1233,20 +1213,11 @@ index ed1a79bd..04c021cc 100644
      // Can be called multiple times due to window resizes - that is not the
      // same as a simple destroy+create (as with other resources). Just need to
      // resize the buffers then.
-@@ -5488,7 +5671,7 @@ bool QD3D11SwapChain::createOrResize()
-     // Some explanation from
-     // https://docs.microsoft.com/en-us/windows/win32/direct3ddxgi/dxgi-1-4-improvements
-     //
--    // "In Direct3D 11, applications could call GetBuffer( 0, … ) only once.
-+    // "In Direct3D 11, applications could call GetBuffer( 0, ? ) only once.
-     // Every call to Present implicitly changed the resource identity of the
-     // returned interface. Direct3D 12 no longer supports that implicit
-     // resource identity change, due to the CPU overhead required and the
 diff --git a/src/gui/rhi/qrhid3d11_p.h b/src/gui/rhi/qrhid3d11_p.h
-index f04d4f04..e9840757 100644
+index 3c4fc43..3c27ad9 100644
 --- a/src/gui/rhi/qrhid3d11_p.h
 +++ b/src/gui/rhi/qrhid3d11_p.h
-@@ -607,7 +607,8 @@ struct QD3D11SwapChain : public QRhiSwapChain
+@@ -686,7 +686,8 @@ struct QD3D11SwapChain : public QRhiSwapChain
  
      QRhiRenderPassDescriptor *newCompatibleRenderPassDescriptor() override;
      bool createOrResize() override;
@@ -1257,16 +1228,21 @@ index f04d4f04..e9840757 100644
      bool newColorBuffer(const QSize &size, DXGI_FORMAT format, DXGI_SAMPLE_DESC sampleDesc,
                          ID3D11Texture2D **tex, ID3D11RenderTargetView **rtv) const;
 diff --git a/src/gui/rhi/qrhid3d12.cpp b/src/gui/rhi/qrhid3d12.cpp
-index 72bbe736..e8e7f4f5 100644
+index 4df149a..43d1cd5 100644
 --- a/src/gui/rhi/qrhid3d12.cpp
 +++ b/src/gui/rhi/qrhid3d12.cpp
-@@ -202,21 +202,37 @@ static inline QD3D12RenderTargetData *rtData(QRhiRenderTarget *rt)
+@@ -208,6 +208,9 @@ static inline QD3D12RenderTargetData *rtData(QRhiRenderTarget *rt)
      Q_UNREACHABLE_RETURN(nullptr);
  }
  
 +typedef HRESULT(WINAPI* CreateDXGIFactory2Func) (UINT flags, REFIID riid, void** factory);
 +static CreateDXGIFactory2Func myCreateDXGIFactory2 = nullptr;
 +
+ static D3D12_MESSAGE_ID qd3d12_suppressed_messages[] = {
+     // there is no way of knowing the clear color upfront
+     D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE,
+@@ -247,19 +250,32 @@ static void __stdcall qd3d12_message_callback(D3D12_MESSAGE_CATEGORY category,
+ 
  bool QRhiD3D12::create(QRhi::Flags flags)
  {
 +    typedef HRESULT(WINAPI* D3D12CreateDeviceFunc) (IUnknown *, D3D_FEATURE_LEVEL, REFIID, void **);
@@ -1300,7 +1276,7 @@ index 72bbe736..e8e7f4f5 100644
          }
          if (SUCCEEDED(hr)) {
              debugLayer = false;
-@@ -243,7 +259,7 @@ bool QRhiD3D12::create(QRhi::Flags flags)
+@@ -286,7 +302,7 @@ bool QRhiD3D12::create(QRhi::Flags flags)
  
      if (debugLayer) {
          ID3D12Debug1 *debug = nullptr;
@@ -1309,7 +1285,7 @@ index 72bbe736..e8e7f4f5 100644
              qCDebug(QRHI_LOG_INFO, "Enabling D3D12 debug layer");
              debug->EnableDebugLayer();
              debug->Release();
-@@ -315,7 +331,7 @@ bool QRhiD3D12::create(QRhi::Flags flags)
+@@ -358,7 +374,7 @@ bool QRhiD3D12::create(QRhi::Flags flags)
          if (minimumFeatureLevel == 0)
              minimumFeatureLevel = MIN_FEATURE_LEVEL;
  
@@ -1318,7 +1294,7 @@ index 72bbe736..e8e7f4f5 100644
                                 minimumFeatureLevel,
                                 __uuidof(ID3D12Device2),
                                 reinterpret_cast<void **>(&dev));
-@@ -630,6 +646,12 @@ void QRhiD3D12::destroy()
+@@ -737,6 +753,12 @@ void QRhiD3D12::destroy()
  
  QRhi::AdapterList QRhiD3D12::enumerateAdaptersBeforeCreate(QRhiNativeHandles *nativeHandles) const
  {
@@ -1331,7 +1307,7 @@ index 72bbe736..e8e7f4f5 100644
      LUID requestedLuid = {};
      if (nativeHandles) {
          QRhiD3D12NativeHandles *h = static_cast<QRhiD3D12NativeHandles *>(nativeHandles);
-@@ -637,9 +659,9 @@ QRhi::AdapterList QRhiD3D12::enumerateAdaptersBeforeCreate(QRhiNativeHandles *na
+@@ -744,9 +766,9 @@ QRhi::AdapterList QRhiD3D12::enumerateAdaptersBeforeCreate(QRhiNativeHandles *na
          if (adapterLuid.LowPart || adapterLuid.HighPart)
              requestedLuid = adapterLuid;
      }
@@ -1343,17 +1319,17 @@ index 72bbe736..e8e7f4f5 100644
          return {};
  
      QRhi::AdapterList list;
-@@ -3077,6 +3099,9 @@ QD3D12Descriptor QD3D12SamplerManager::getShaderVisibleDescriptors(const QVarLengthAr
+@@ -3563,6 +3585,9 @@ QD3D12Descriptor QD3D12SamplerManager::getShaderVisibleDescriptors(const QVarLen
      return startDescriptor;
  }
  
 +typedef HRESULT(WINAPI* D3D12SerializeVersionedRootSignatureFunc) (const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *, ID3DBlob **, ID3DBlob **);
 +D3D12SerializeVersionedRootSignatureFunc myD3D12SerializeVersionedRootSignature = nullptr;
 +
- bool QD3D12MipmapGenerator::create(QRhiD3D12 *rhiD)
+ void QD3D12MipmapGenerator::create(QRhiD3D12 *rhiD)
  {
      this->rhiD = rhiD;
-@@ -3010,9 +3035,15 @@ bool QD3D12MipmapGenerator::create(QRhiD3D12 *rhiD)
+@@ -3627,9 +3652,15 @@ bool QD3D12MipmapGenerator::buildPipeline()
      rsDesc.Desc_1_1.pParameters = rootParams;
      rsDesc.Desc_1_1.NumStaticSamplers = 1;
      rsDesc.Desc_1_1.pStaticSamplers = &samplerDesc;
@@ -1370,7 +1346,7 @@ index 72bbe736..e8e7f4f5 100644
      if (FAILED(hr)) {
          qWarning("Failed to serialize root signature: %s", qPrintable(QSystemError::windowsComString(hr)));
          return false;
-@@ -3264,7 +3295,7 @@ bool QD3D12MipmapGenerator3D::create(QRhiD3D12 *rhiD)
+@@ -3912,7 +3943,7 @@ bool QD3D12MipmapGenerator3D::buildPipeline()
      rsDesc.Desc_1_1.pStaticSamplers = &samplerDesc;
  
      ID3DBlob *signature = nullptr;
@@ -1379,7 +1355,7 @@ index 72bbe736..e8e7f4f5 100644
      if (FAILED(hr)) {
          qWarning("Failed to serialize root signature: %s", qPrintable(QSystemError::windowsComString(hr)));
          return false;
-@@ -5471,6 +5502,9 @@ QD3D12ObjectHandle QD3D12ShaderResourceBindings::createRootSignature(const QD3D1
+@@ -6288,6 +6319,9 @@ QD3D12ObjectHandle QD3D12ShaderResourceBindings::createRootSignature(const QD3D1
                                                                       int stageCount)
  {
      QRHI_RES_RHI(QRhiD3D12);
@@ -1389,7 +1365,7 @@ index 72bbe736..e8e7f4f5 100644
  
      // It's not just that the root signature has to be tied to the pipeline
      // (cannot just freely create it like e.g. with Vulkan where one just
-@@ -5556,7 +5590,7 @@ QD3D12ObjectHandle QD3D12ShaderResourceBindings::createRootSignature(const QD3D1
+@@ -6373,7 +6407,7 @@ QD3D12ObjectHandle QD3D12ShaderResourceBindings::createRootSignature(const QD3D1
      rsDesc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAGS(rsFlags);
  
      ID3DBlob *signature = nullptr;
@@ -1399,10 +1375,10 @@ index 72bbe736..e8e7f4f5 100644
          qWarning("Failed to serialize root signature: %s", qPrintable(QSystemError::windowsComString(hr)));
          return {};
 diff --git a/src/gui/text/windows/qwindowsfontdatabasebase.cpp b/src/gui/text/windows/qwindowsfontdatabasebase.cpp
-index 990f20fa..e21db2fc 100644
+index dace379..e7ecdaf 100644
 --- a/src/gui/text/windows/qwindowsfontdatabasebase.cpp
 +++ b/src/gui/text/windows/qwindowsfontdatabasebase.cpp
-@@ -765,7 +765,14 @@ QFont QWindowsFontDatabaseBase::systemDefaultFont()
+@@ -781,7 +781,14 @@ QFont QWindowsFontDatabaseBase::systemDefaultFont()
      // Qt 6: Obtain default GUI font (typically "Segoe UI, 9pt", see QTBUG-58610)
      NONCLIENTMETRICS ncm = {};
      ncm.cbSize = sizeof(ncm);
@@ -1419,7 +1395,7 @@ index 990f20fa..e21db2fc 100644
      qCDebug(lcQpaFonts) << __FUNCTION__ << systemFont;
      return systemFont;
 diff --git a/src/network/kernel/qdnslookup_win.cpp b/src/network/kernel/qdnslookup_win.cpp
-index 60d0f141..84cbb5a2 100644
+index 60d0f14..84cbb5a 100644
 --- a/src/network/kernel/qdnslookup_win.cpp
 +++ b/src/network/kernel/qdnslookup_win.cpp
 @@ -120,46 +120,88 @@ static DNS_STATUS sendAlternate(QDnsLookupRunnable *self, QDnsLookupReply *reply
@@ -1567,10 +1543,10 @@ index 60d0f141..84cbb5a2 100644
  
  QT_END_NAMESPACE
 diff --git a/src/plugins/platforms/direct2d/CMakeLists.txt b/src/plugins/platforms/direct2d/CMakeLists.txt
-index ff2a9989..7f0db98e 100644
+index 7f625fc..29a43b3 100644
 --- a/src/plugins/platforms/direct2d/CMakeLists.txt
 +++ b/src/plugins/platforms/direct2d/CMakeLists.txt
-@@ -209,6 +209,7 @@ qt_internal_extend_target(QWindowsDirect2DIntegrationPlugin CONDITION QT_FEATURE
+@@ -211,6 +211,7 @@ qt_internal_extend_target(QWindowsDirect2DIntegrationPlugin CONDITION QT_FEATURE
          ../windows/uiautomation/qwindowsuiautils.cpp ../windows/uiautomation/qwindowsuiautils.h
          ../windows/uiautomation/qwindowsuiavalueprovider.cpp ../windows/uiautomation/qwindowsuiavalueprovider.h
          ../windows/uiautomation/qwindowsuiawindowprovider.cpp ../windows/uiautomation/qwindowsuiawindowprovider.h
@@ -1579,10 +1555,10 @@ index ff2a9989..7f0db98e 100644
  
  # This is loaded dynamically when using MINGW as its import library is incomplete
 diff --git a/src/plugins/platforms/windows/CMakeLists.txt b/src/plugins/platforms/windows/CMakeLists.txt
-index 4c171a3c..443f1766 100644
+index 04b1920..8afd9c0 100644
 --- a/src/plugins/platforms/windows/CMakeLists.txt
 +++ b/src/plugins/platforms/windows/CMakeLists.txt
-@@ -198,6 +198,7 @@ qt_internal_extend_target(QWindowsIntegrationPlugin CONDITION QT_FEATURE_accessi
+@@ -200,6 +200,7 @@ qt_internal_extend_target(QWindowsIntegrationPlugin CONDITION QT_FEATURE_accessi
          uiautomation/qwindowsuiautils.cpp uiautomation/qwindowsuiautils.h
          uiautomation/qwindowsuiavalueprovider.cpp uiautomation/qwindowsuiavalueprovider.h
          uiautomation/qwindowsuiawindowprovider.cpp uiautomation/qwindowsuiawindowprovider.h
@@ -1591,10 +1567,10 @@ index 4c171a3c..443f1766 100644
  
  # This is loaded dynamically when using MINGW as its import library is incomplete
 diff --git a/src/plugins/platforms/windows/qwin10helpers.cpp b/src/plugins/platforms/windows/qwin10helpers.cpp
-index 026e81cb..df85914a 100644
+index 9994bb5..8412b0e 100644
 --- a/src/plugins/platforms/windows/qwin10helpers.cpp
 +++ b/src/plugins/platforms/windows/qwin10helpers.cpp
-@@ -58,25 +58,53 @@ public:
+@@ -59,25 +59,53 @@ public:
  } // namespace ABI
  #endif // HAS_UI_VIEW_SETTINGS
  
@@ -1651,7 +1627,7 @@ index 026e81cb..df85914a 100644
      if (FAILED(hr))
          return false;
 diff --git a/src/plugins/platforms/windows/qwindowscontext.cpp b/src/plugins/platforms/windows/qwindowscontext.cpp
-index d14f92e..57420ac 100644
+index d14f92e..d1093ca 100644
 --- a/src/plugins/platforms/windows/qwindowscontext.cpp
 +++ b/src/plugins/platforms/windows/qwindowscontext.cpp
 @@ -43,11 +43,13 @@
@@ -1907,10 +1883,10 @@ index d14f92e..57420ac 100644
              const DWORD errorCode = GetLastError();
              qErrnoWarning(int(errorCode), "EnableNonClientDpiScaling() failed for HWND %p (%lu)",
 diff --git a/src/plugins/platforms/windows/qwindowscontext.h b/src/plugins/platforms/windows/qwindowscontext.h
-index 3d9a22ac..869d6ebd 100644
+index b6699a3..a856727 100644
 --- a/src/plugins/platforms/windows/qwindowscontext.h
 +++ b/src/plugins/platforms/windows/qwindowscontext.h
-@@ -14,6 +14,7 @@
+@@ -15,6 +15,7 @@
  #define STRICT_TYPED_ITEMIDS
  #include <shlobj.h>
  #include <shlwapi.h>
@@ -1918,7 +1894,7 @@ index 3d9a22ac..869d6ebd 100644
  
  QT_BEGIN_NAMESPACE
  
-@@ -45,6 +46,95 @@ struct QWindowsContextPrivate;
+@@ -46,6 +47,95 @@ struct QWindowsContextPrivate;
  class QPoint;
  class QKeyEvent;
  class QPointingDevice;
@@ -2014,7 +1990,7 @@ index 3d9a22ac..869d6ebd 100644
  class QWindowsContext
  {
      Q_DISABLE_COPY_MOVE(QWindowsContext)
-@@ -134,6 +224,9 @@ public:
+@@ -130,6 +220,9 @@ public:
      QWindowsMimeRegistry &mimeConverter() const;
      QWindowsScreenManager &screenManager();
      QWindowsTabletSupport *tabletSupport() const;
@@ -2025,10 +2001,10 @@ index 3d9a22ac..869d6ebd 100644
      bool asyncExpose() const;
      void setAsyncExpose(bool value);
 diff --git a/src/plugins/platforms/windows/qwindowsdrag.cpp b/src/plugins/platforms/windows/qwindowsdrag.cpp
-index ccc7d8f1..e565b998 100644
+index a0f7344..96706e1 100644
 --- a/src/plugins/platforms/windows/qwindowsdrag.cpp
 +++ b/src/plugins/platforms/windows/qwindowsdrag.cpp
-@@ -674,7 +674,7 @@ static HRESULT startDoDragDrop(LPDATAOBJECT pDataObj, LPDROPSOURCE pDropSource,
+@@ -675,7 +675,7 @@ static HRESULT startDoDragDrop(LPDATAOBJECT pDataObj, LPDROPSOURCE pDropSource,
                  const quint32 pointerId = GET_POINTERID_WPARAM(msg.wParam);
  
                  POINTER_INFO pointerInfo{};
@@ -2038,7 +2014,7 @@ index ccc7d8f1..e565b998 100644
  
                  if (pointerInfo.pointerFlags & POINTER_FLAG_PRIMARY) {
 diff --git a/src/plugins/platforms/windows/qwindowsintegration.cpp b/src/plugins/platforms/windows/qwindowsintegration.cpp
-index 25c15861..837027df 100644
+index 5460d1c..b3fc977 100644
 --- a/src/plugins/platforms/windows/qwindowsintegration.cpp
 +++ b/src/plugins/platforms/windows/qwindowsintegration.cpp
 @@ -140,6 +140,12 @@ static inline unsigned parseOptions(const QStringList &paramList,
@@ -2054,7 +2030,7 @@ index 25c15861..837027df 100644
      for (const QString &param : paramList) {
          if (param.startsWith(u"fontengine=")) {
              if (param.endsWith(u"gdi")) {
-@@ -484,7 +490,13 @@ QPlatformFontDatabase *QWindowsIntegration::fontDatabase() const
+@@ -485,7 +491,13 @@ QPlatformFontDatabase *QWindowsIntegration::fontDatabase() const
          else
  #endif // QT_NO_FREETYPE
  #if QT_CONFIG(directwrite3)
@@ -2070,10 +2046,10 @@ index 25c15861..837027df 100644
          else
  #endif
 diff --git a/src/plugins/platforms/windows/qwindowskeymapper.cpp b/src/plugins/platforms/windows/qwindowskeymapper.cpp
-index 5b8e4e58..2da0fb20 100644
+index ce90169..13041c0 100644
 --- a/src/plugins/platforms/windows/qwindowskeymapper.cpp
 +++ b/src/plugins/platforms/windows/qwindowskeymapper.cpp
-@@ -732,14 +732,18 @@ static inline QString messageKeyText(const MSG &msg)
+@@ -742,14 +742,18 @@ static inline QString messageKeyText(const MSG &msg)
  
  [[nodiscard]] static inline int getTitleBarHeight(const HWND hwnd)
  {
@@ -2097,19 +2073,19 @@ index 5b8e4e58..2da0fb20 100644
  }
  
 diff --git a/src/plugins/platforms/windows/qwindowspointerhandler.cpp b/src/plugins/platforms/windows/qwindowspointerhandler.cpp
-index 79957164..809199a2 100644
+index 26df3ca..dabeb81 100644
 --- a/src/plugins/platforms/windows/qwindowspointerhandler.cpp
 +++ b/src/plugins/platforms/windows/qwindowspointerhandler.cpp
-@@ -55,7 +55,7 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
+@@ -56,7 +56,7 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
      *result = 0;
      const quint32 pointerId = GET_POINTERID_WPARAM(msg.wParam);
  
 -    if (!GetPointerType(pointerId, &m_pointerType)) {
 +    if (!QWindowsContext::user32dll.getPointerType || !QWindowsContext::user32dll.getPointerType(pointerId, &m_pointerType)) {
          qWarning() << "GetPointerType() failed:" << qt_error_string();
-         return false;
-     }
-@@ -69,12 +69,12 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
+         const int id = m_touchInputIDToTouchPointID.value(pointerId, -1);
+         if (id != -1) {
+@@ -75,12 +75,12 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
      }
      case QT_PT_TOUCH: {
          quint32 pointerCount = 0;
@@ -2124,7 +2100,7 @@ index 79957164..809199a2 100644
              qWarning() << "GetPointerFrameTouchInfo() failed:" << qt_error_string();
              return false;
          }
-@@ -87,7 +87,7 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
+@@ -93,7 +93,7 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
          // dispatch any skipped frames if event compression is disabled by the app
          if (historyCount > 1 && !QCoreApplication::testAttribute(Qt::AA_CompressHighFrequencyEvents)) {
              touchInfo.resize(pointerCount * historyCount);
@@ -2133,7 +2109,7 @@ index 79957164..809199a2 100644
                                                   &historyCount,
                                                   &pointerCount,
                                                   touchInfo.data())) {
-@@ -108,7 +108,7 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
+@@ -114,7 +114,7 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
      }
      case QT_PT_PEN: {
          POINTER_PEN_INFO penInfo;
@@ -2142,7 +2118,7 @@ index 79957164..809199a2 100644
              qWarning() << "GetPointerPenInfo() failed:" << qt_error_string();
              return false;
          }
-@@ -120,7 +120,7 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
+@@ -126,7 +126,7 @@ bool QWindowsPointerHandler::translatePointerEvent(QWindow *window, HWND hwnd, Q
                  || !QCoreApplication::testAttribute(Qt::AA_CompressTabletEvents))) {
              QVarLengthArray<POINTER_PEN_INFO, 10> penInfoHistory(historyCount);
  
@@ -2151,7 +2127,7 @@ index 79957164..809199a2 100644
                  qWarning() << "GetPointerPenInfoHistory() failed:" << qt_error_string();
                  return false;
              }
-@@ -527,7 +527,8 @@ bool QWindowsPointerHandler::translateTouchEvent(QWindow *window, HWND hwnd,
+@@ -550,7 +550,8 @@ bool QWindowsPointerHandler::translateTouchEvent(QWindow *window, HWND hwnd,
          inputIds.insert(touchPoint.id);
  
          // Avoid getting repeated messages for this frame if there are multiple pointerIds
@@ -2161,7 +2137,7 @@ index 79957164..809199a2 100644
      }
  
      // Some devices send touches for each finger in a different message/frame, instead of consolidating
-@@ -574,7 +575,7 @@ bool QWindowsPointerHandler::translatePenEvent(QWindow *window, HWND hwnd, QtWin
+@@ -597,7 +598,7 @@ bool QWindowsPointerHandler::translatePenEvent(QWindow *window, HWND hwnd, QtWin
      auto *penInfo = static_cast<POINTER_PEN_INFO *>(vPenInfo);
  
      RECT pRect, dRect;
@@ -2171,10 +2147,10 @@ index 79957164..809199a2 100644
  
      const auto systemId = (qint64)penInfo->pointerInfo.sourceDevice;
 diff --git a/src/plugins/platforms/windows/qwindowsscreen.cpp b/src/plugins/platforms/windows/qwindowsscreen.cpp
-index 0a4a0db7..ac7dc13a 100644
+index aaecc3f..30cda14 100644
 --- a/src/plugins/platforms/windows/qwindowsscreen.cpp
 +++ b/src/plugins/platforms/windows/qwindowsscreen.cpp
-@@ -45,7 +45,7 @@ static inline QDpi monitorDPI(HMONITOR hMonitor)
+@@ -109,7 +109,7 @@ static inline QDpi monitorDPI(HMONITOR hMonitor)
  {
      UINT dpiX;
      UINT dpiY;
@@ -2183,7 +2159,7 @@ index 0a4a0db7..ac7dc13a 100644
          return QDpi(dpiX, dpiY);
      return {0, 0};
  }
-@@ -609,7 +609,8 @@ bool QWindowsScreen::setOrientationPreference(Qt::ScreenOrientation o)
+@@ -822,7 +822,8 @@ bool QWindowsScreen::setOrientationPreference(Qt::ScreenOrientation o)
          orientationPreference = ORIENTATION_PREFERENCE_LANDSCAPE_FLIPPED;
          break;
      }
@@ -2193,7 +2169,7 @@ index 0a4a0db7..ac7dc13a 100644
      return result;
  }
  
-@@ -617,7 +618,7 @@ Qt::ScreenOrientation QWindowsScreen::orientationPreference()
+@@ -830,7 +831,7 @@ Qt::ScreenOrientation QWindowsScreen::orientationPreference()
  {
      Qt::ScreenOrientation result = Qt::PrimaryOrientation;
      ORIENTATION_PREFERENCE orientationPreference = ORIENTATION_PREFERENCE_NONE;
@@ -2203,7 +2179,7 @@ index 0a4a0db7..ac7dc13a 100644
          case ORIENTATION_PREFERENCE_NONE:
              break;
 diff --git a/src/plugins/platforms/windows/qwindowstheme.cpp b/src/plugins/platforms/windows/qwindowstheme.cpp
-index ab3d5c7..77ba787 100644
+index 64175c3..62087bd 100644
 --- a/src/plugins/platforms/windows/qwindowstheme.cpp
 +++ b/src/plugins/platforms/windows/qwindowstheme.cpp
 @@ -20,6 +20,7 @@
@@ -2226,7 +2202,7 @@ index ab3d5c7..77ba787 100644
      result.setColor(QPalette::WindowText, getSysColor(COLOR_WINDOWTEXT));
      result.setColor(QPalette::Button, btnFace);
      result.setColor(QPalette::Light, btnHighlight);
-@@ -831,7 +835,10 @@ void QWindowsTheme::refreshFonts()
+@@ -839,7 +843,10 @@ void QWindowsTheme::refreshFonts()
      fixedFont.setStyleHint(QFont::TypeWriter);
  
      LOGFONT lfIconTitleFont;
@@ -2239,7 +2215,7 @@ index ab3d5c7..77ba787 100644
  
      m_fonts[SystemFont] = new QFont(QWindowsFontDatabase::systemDefaultFont());
 diff --git a/src/plugins/platforms/windows/qwindowswindow.cpp b/src/plugins/platforms/windows/qwindowswindow.cpp
-index 1d86c40..7148725 100644
+index ac396ee..2548372 100644
 --- a/src/plugins/platforms/windows/qwindowswindow.cpp
 +++ b/src/plugins/platforms/windows/qwindowswindow.cpp
 @@ -529,8 +529,12 @@ static void setWindowOpacity(HWND hwnd, Qt::WindowFlags flags, bool hasAlpha, bo
@@ -2280,7 +2256,7 @@ index 1d86c40..7148725 100644
      const int gap = getResizeBorderThickness(dpi);
      return QMargins(gap, 0, gap, gap);
  }
-@@ -875,7 +882,7 @@ static inline int getTitleBarHeight_sys(const UINT dpi)
+@@ -881,7 +888,7 @@ static inline int getTitleBarHeight_sys(const UINT dpi)
  {
      // According to MS design manual, it should be 32px when DPI is 96.
      return getResizeBorderThickness(dpi) +
@@ -2289,7 +2265,7 @@ index 1d86c40..7148725 100644
  }
  
  QWindowsWindowData
-@@ -945,7 +952,7 @@ QWindowsWindowData
+@@ -951,7 +958,7 @@ QWindowsWindowData
                                   context->frameWidth, context->frameHeight,
                                   parentHandle, nullptr, appinst, nullptr);
  
@@ -2298,7 +2274,7 @@ index 1d86c40..7148725 100644
      const int titleBarHeight = getTitleBarHeight_sys(dpi);
      result.hwndTitlebar = CreateWindowEx(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
                                           classTitleBarNameUtf16, classTitleBarNameUtf16,
-@@ -1113,7 +1120,7 @@ QMargins QWindowsGeometryHint::frame(const QWindow *w, DWORD style, DWORD exStyl
+@@ -1119,7 +1126,7 @@ QMargins QWindowsGeometryHint::frame(const QWindow *w, DWORD style, DWORD exStyl
          return {};
      RECT rect = {0,0,0,0};
      style &= ~DWORD(WS_OVERLAPPED); // Not permitted, see docs.
@@ -2307,7 +2283,7 @@ index 1d86c40..7148725 100644
          qErrnoWarning("%s: AdjustWindowRectExForDpi failed", __FUNCTION__);
      }
      const QMargins result(qAbs(rect.left), qAbs(rect.top),
-@@ -1674,7 +1681,10 @@ void QWindowsWindow::initialize()
+@@ -1680,7 +1687,10 @@ void QWindowsWindow::initialize()
          && creationContext->requestedGeometryIn != obtainedGeometry) {
          QWindowSystemInterface::handleGeometryChange<QWindowSystemInterface::SynchronousDelivery>(w, obtainedGeometry);
      }
@@ -2319,7 +2295,7 @@ index 1d86c40..7148725 100644
  }
  
  QSurfaceFormat QWindowsWindow::format() const
-@@ -2178,7 +2188,7 @@ void QWindowsWindow::handleDpiChanged(HWND hwnd, WPARAM wParam, LPARAM lParam)
+@@ -2204,7 +2214,7 @@ void QWindowsWindow::handleDpiChanged(HWND hwnd, WPARAM wParam, LPARAM lParam)
  
  void QWindowsWindow::handleDpiChangedAfterParent(HWND hwnd)
  {
@@ -2328,11 +2304,47 @@ index 1d86c40..7148725 100644
      const qreal scale = dpiRelativeScale(dpi);
      setSavedDpi(dpi);
  
+@@ -3852,10 +3862,13 @@ static UINT primaryScreenDpi()
+     if (const HMONITOR monitor = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY)) {
+         UINT dpiX;
+         UINT dpiY;
+-        if (SUCCEEDED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)))
++        if (SUCCEEDED(QWindowsContext::shcoredll.getDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)))
+             return dpiX;
+     }
+-    return GetDpiForSystem();
++    const HDC screenDc = GetDC(nullptr);
++    const UINT systemDpi = UINT(GetDeviceCaps(screenDc, LOGPIXELSX));
++    ReleaseDC(nullptr, screenDc);
++    return systemDpi;
+ }
+ 
+ static HICON createHIcon(const QIcon &icon, UINT dpi, int xSizeMetric, int ySizeMetric)
+@@ -3868,8 +3881,8 @@ static HICON createHIcon(const QIcon &icon, UINT dpi, int xSizeMetric, int ySize
+         // corresponding device pixel ratio rather than 1, so that QIcon can
+         // pick a representation authored for fractional scale factors.
+         const qreal dpr = qreal(dpi) / QWindowsScreen::baseDpi;
+-        const QSize physicalSize(GetSystemMetricsForDpi(xSizeMetric, dpi),
+-                                 GetSystemMetricsForDpi(ySizeMetric, dpi));
++        const QSize physicalSize(QWindowsContext::user32dll.getSystemMetricsForDpi(xSizeMetric, dpi),
++                                 QWindowsContext::user32dll.getSystemMetricsForDpi(ySizeMetric, dpi));
+         const QPixmap pm = icon.pixmap(icon.actualSize(physicalSize / dpr), dpr);
+         if (!pm.isNull())
+             return qt_pixmapToWinHICON(pm);
+@@ -3886,7 +3899,7 @@ void QWindowsWindow::setWindowIcon(const QIcon &icon)
+         // monitor the window is shown on. Note: Do not use savedDpi() here, it is
+         // initialized in initialize(), whereas setWindowIcon() is already called
+         // from the constructor.
+-        const UINT windowDpi = GetDpiForWindow(m_data.hwnd);
++        const UINT windowDpi = QWindowsContext::user32dll.getDpiForWindow(m_data.hwnd);
+         const UINT titleBarDpi = windowDpi ? windowDpi : UINT(QWindowsScreen::baseDpi);
+         m_iconSmall = createHIcon(icon, titleBarDpi, SM_CXSMICON, SM_CYSMICON);
+ 
 diff --git a/src/plugins/platforms/windows/uiautomation/qwindowsuiaaccessibility.cpp b/src/plugins/platforms/windows/uiautomation/qwindowsuiaaccessibility.cpp
-index 638d684c..cc3f66d8 100644
+index ecf5a0d..760aff1 100644
 --- a/src/plugins/platforms/windows/uiautomation/qwindowsuiaaccessibility.cpp
 +++ b/src/plugins/platforms/windows/uiautomation/qwindowsuiaaccessibility.cpp
-@@ -8,6 +8,7 @@
+@@ -9,6 +9,7 @@
  #include "qwindowsuiautomation.h"
  #include "qwindowsuiamainprovider.h"
  #include "qwindowsuiautils.h"
@@ -2340,7 +2352,7 @@ index 638d684c..cc3f66d8 100644
  
  #include <QtGui/qaccessible.h>
  #include <QtGui/qwindow.h>
-@@ -47,7 +48,7 @@ bool QWindowsUiaAccessibility::handleWmGetObject(HWND hwnd, WPARAM wParam, LPARA
+@@ -48,7 +49,7 @@ bool QWindowsUiaAccessibility::handleWmGetObject(HWND hwnd, WPARAM wParam, LPARA
      if (QWindow *window = QWindowsContext::instance()->findWindow(hwnd)) {
          if (QAccessibleInterface *accessible = window->accessibleRoot()) {
              auto provider = QWindowsUiaMainProvider::providerForAccessible(accessible);
@@ -2349,7 +2361,7 @@ index 638d684c..cc3f66d8 100644
              return true;
          }
      }
-@@ -121,9 +122,13 @@ void QWindowsUiaAccessibility::notifyAccessibilityUpdate(QAccessibleEvent *event
+@@ -122,9 +123,13 @@ void QWindowsUiaAccessibility::notifyAccessibilityUpdate(QAccessibleEvent *event
      QAccessibleInterface *accessible = event->accessibleInterface();
      if (!isActive() || !accessible || !accessible->isValid())
          return;
@@ -2365,10 +2377,10 @@ index 638d684c..cc3f66d8 100644
  
      switch (event->type()) {
 diff --git a/src/plugins/platforms/windows/uiautomation/qwindowsuiamainprovider.cpp b/src/plugins/platforms/windows/uiautomation/qwindowsuiamainprovider.cpp
-index 6a3bbce9..89b9c348 100644
+index 937a864..dc0e2ea 100644
 --- a/src/plugins/platforms/windows/uiautomation/qwindowsuiamainprovider.cpp
 +++ b/src/plugins/platforms/windows/uiautomation/qwindowsuiamainprovider.cpp
-@@ -21,6 +21,7 @@
+@@ -22,6 +22,7 @@
  #include "qwindowscontext.h"
  #include "qwindowsuiautils.h"
  #include "qwindowsuiaprovidercache.h"
@@ -2385,7 +2397,7 @@ index 6a3bbce9..89b9c348 100644
      }
  }
  
-@@ -92,7 +93,7 @@ void QWindowsUiaMainProvider::notifyStateChange(QAccessibleStateChangeEvent *eve
+@@ -96,7 +97,7 @@ void QWindowsUiaMainProvider::notifyStateChange(QAccessibleStateChangeEvent *eve
  
                      QComVariant oldVal;
                      QComVariant newVal{toggleState};
@@ -2394,7 +2406,7 @@ index 6a3bbce9..89b9c348 100644
                              provider.Get(), UIA_ToggleToggleStatePropertyId, oldVal.get(), newVal.get());
                  }
              }
-@@ -102,15 +103,15 @@ void QWindowsUiaMainProvider::notifyStateChange(QAccessibleStateChangeEvent *eve
+@@ -118,15 +119,15 @@ void QWindowsUiaMainProvider::notifyStateChange(QAccessibleStateChangeEvent *eve
                  // Notifies window opened/closed.
                  if (auto provider = providerForAccessible(accessible)) {
                      if (accessible->state().active) {
@@ -2413,7 +2425,7 @@ index 6a3bbce9..89b9c348 100644
                      }
                  }
              }
-@@ -142,7 +143,7 @@ void QWindowsUiaMainProvider::notifyValueChange(QAccessibleValueChangeEvent *eve
+@@ -158,7 +159,7 @@ void QWindowsUiaMainProvider::notifyValueChange(QAccessibleValueChangeEvent *eve
                  // Notifies changes in string values.
                  const QComVariant oldVal;
                  const QComVariant newVal{ event->value().toString() };
@@ -2422,7 +2434,7 @@ index 6a3bbce9..89b9c348 100644
                                                         oldVal.get(), newVal.get());
              }
          } else if (QAccessibleValueInterface *valueInterface = accessible->valueInterface()) {
-@@ -150,7 +151,7 @@ void QWindowsUiaMainProvider::notifyValueChange(QAccessibleValueChangeEvent *eve
+@@ -166,7 +167,7 @@ void QWindowsUiaMainProvider::notifyValueChange(QAccessibleValueChangeEvent *eve
                  // Notifies changes in values of controls supporting the value interface.
                  const QComVariant oldVal;
                  const QComVariant newVal{ valueInterface->currentValue().toDouble() };
@@ -2431,7 +2443,7 @@ index 6a3bbce9..89b9c348 100644
                          provider.Get(), UIA_RangeValueValuePropertyId, oldVal.get(), newVal.get());
              }
          }
-@@ -166,7 +167,7 @@ void QWindowsUiaMainProvider::notifyNameChange(QAccessibleEvent *event)
+@@ -182,7 +183,7 @@ void QWindowsUiaMainProvider::notifyNameChange(QAccessibleEvent *event)
              if (auto provider = providerForAccessible(accessible)) {
                  QComVariant oldVal;
                  QComVariant newVal{ accessible->text(QAccessible::Name) };
@@ -2440,7 +2452,7 @@ index 6a3bbce9..89b9c348 100644
                                                         oldVal.get(), newVal.get());
              }
          }
-@@ -177,7 +178,7 @@ void QWindowsUiaMainProvider::notifySelectionChange(QAccessibleEvent *event)
+@@ -205,7 +206,7 @@ void QWindowsUiaMainProvider::notifySelectionChange(QAccessibleEvent *event)
  {
      if (QAccessibleInterface *accessible = event->accessibleInterface()) {
          if (auto provider = providerForAccessible(accessible))
@@ -2449,7 +2461,7 @@ index 6a3bbce9..89b9c348 100644
      }
  }
  
-@@ -188,14 +189,14 @@ void QWindowsUiaMainProvider::notifyTextChange(QAccessibleEvent *event)
+@@ -216,14 +217,14 @@ void QWindowsUiaMainProvider::notifyTextChange(QAccessibleEvent *event)
          if (accessible->textInterface()) {
              if (auto provider = providerForAccessible(accessible)) {
                  if (event->type() == QAccessible::TextSelectionChanged) {
@@ -2467,7 +2479,7 @@ index 6a3bbce9..89b9c348 100644
                  }
              }
          }
-@@ -213,7 +214,7 @@ void QWindowsUiaMainProvider::raiseNotification(QAccessibleAnnouncementEvent *ev
+@@ -241,7 +242,7 @@ void QWindowsUiaMainProvider::raiseNotification(QAccessibleAnnouncementEvent *ev
                      : NotificationProcessing_All;
              QBStr activityId{ QString::fromLatin1("") };
  #if !defined(Q_CC_MSVC) || !defined(QT_WIN_SERVER_2016_COMPAT)
@@ -2476,7 +2488,7 @@ index 6a3bbce9..89b9c348 100644
                                        activityId.bstr());
  #else
              HMODULE uiautomationcore = GetModuleHandleW(L"UIAutomationCore.dll");
-@@ -674,7 +675,7 @@ HRESULT QWindowsUiaMainProvider::get_HostRawElementProvider(IRawElementProviderS
+@@ -710,7 +711,7 @@ HRESULT QWindowsUiaMainProvider::get_HostRawElementProvider(IRawElementProviderS
      // Returns a host provider only for controls associated with a native window handle. Others should return NULL.
      if (QAccessibleInterface *accessible = accessibleInterface()) {
          if (HWND hwnd = hwndForAccessible(accessible)) {
@@ -2487,7 +2499,7 @@ index 6a3bbce9..89b9c348 100644
      return S_OK;
 diff --git a/src/plugins/platforms/windows/uiautomation/qwindowsuiawrapper_p.cpp b/src/plugins/platforms/windows/uiautomation/qwindowsuiawrapper_p.cpp
 new file mode 100644
-index 00000000..263f80c1
+index 0000000..263f80c
 --- /dev/null
 +++ b/src/plugins/platforms/windows/uiautomation/qwindowsuiawrapper_p.cpp
 @@ -0,0 +1,105 @@
@@ -2598,7 +2610,7 @@ index 00000000..263f80c1
 +#endif // QT_CONFIG(accessibility)
 diff --git a/src/plugins/platforms/windows/uiautomation/qwindowsuiawrapper_p.h b/src/plugins/platforms/windows/uiautomation/qwindowsuiawrapper_p.h
 new file mode 100644
-index 00000000..3b3e7cd2
+index 0000000..3b3e7cd
 --- /dev/null
 +++ b/src/plugins/platforms/windows/uiautomation/qwindowsuiawrapper_p.h
 @@ -0,0 +1,62 @@
@@ -2665,10 +2677,10 @@ index 00000000..3b3e7cd2
 +#endif //QWINDOWSUIAWRAPPER_H
 +
 diff --git a/src/plugins/styles/modernwindows/qwindowsvistastyle.cpp b/src/plugins/styles/modernwindows/qwindowsvistastyle.cpp
-index 1c3d3987..b19b35ea 100644
+index bc9a48a..f503376 100644
 --- a/src/plugins/styles/modernwindows/qwindowsvistastyle.cpp
 +++ b/src/plugins/styles/modernwindows/qwindowsvistastyle.cpp
-@@ -3260,6 +3260,22 @@ void QWindowsVistaStyle::drawControl(ControlElement element, const QStyleOption
+@@ -3248,6 +3248,22 @@ void QWindowsVistaStyle::drawControl(ControlElement element, const QStyleOption
      d->drawBackground(theme);
  }
  
@@ -2692,10 +2704,10 @@ index 1c3d3987..b19b35ea 100644
    \internal
    see drawPrimitive for comments on the animation support
 diff --git a/src/plugins/styles/modernwindows/qwindowsvistastyle_p_p.h b/src/plugins/styles/modernwindows/qwindowsvistastyle_p_p.h
-index 3c67ef86..d0b9c426 100644
+index cbe5f7e..8579056 100644
 --- a/src/plugins/styles/modernwindows/qwindowsvistastyle_p_p.h
 +++ b/src/plugins/styles/modernwindows/qwindowsvistastyle_p_p.h
-@@ -122,6 +122,7 @@ public:
+@@ -124,6 +124,7 @@ public:
      static int pixelMetricFromSystemDp(QStyle::PixelMetric pm, const QStyleOption *option = nullptr, const QWidget *widget = nullptr);
      static int fixedPixelMetric(QStyle::PixelMetric pm);
      static bool isLineEditBaseColorSet(const QStyleOption *option, const QWidget *widget);
@@ -2704,10 +2716,10 @@ index 3c67ef86..d0b9c426 100644
      static bool useVista(bool update = false);
      static QBackingStore *backingStoreForWidget(const QWidget *widget);
 diff --git a/src/widgets/styles/qwindowsstyle.cpp b/src/widgets/styles/qwindowsstyle.cpp
-index a5ffa93e..af53d4e2 100644
+index 6c92114..489f55c 100644
 --- a/src/widgets/styles/qwindowsstyle.cpp
 +++ b/src/widgets/styles/qwindowsstyle.cpp
-@@ -59,6 +59,10 @@
+@@ -64,6 +64,10 @@
  
  #include <algorithm>
  
@@ -2718,7 +2730,7 @@ index a5ffa93e..af53d4e2 100644
  QT_BEGIN_NAMESPACE
  
  #if defined(Q_OS_WIN)
-@@ -254,36 +258,55 @@ void QWindowsStyle::polish(QPalette &pal)
+@@ -258,36 +262,55 @@ void QWindowsStyle::polish(QPalette &pal)
      QCommonStyle::polish(pal);
  }
  

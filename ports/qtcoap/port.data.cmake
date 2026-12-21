@@ -1,3 +1,3 @@
-set(qtcoap_HASH "9e0940de42c31fcc684d2706ff3e0cd57aaa5aac94eeed7892bc133ebbdf4290e1aa9829137a07e55f0025213e706733e39801cb3670172b508ded03224cda76")
-set(qtcoap_URL "https://github.com/qt/qtcoap/archive/v6.11.2.tar.gz")
-set(qtcoap_FILENAME "qt-qtcoap-v6.11.2.tar.gz")
+set(qtcoap_HASH "8d7302c38b12a1b77677875b9cab1f71db2f6216f7f928d08100b7a9038f7402c022200fb0fcc177cfce04e49dc7a9fa709517bf1057c86a31c098d5338c17cc")
+set(qtcoap_URL "https://github.com/qt/qtcoap/archive/v6.12.1.tar.gz")
+set(qtcoap_FILENAME "qt-qtcoap-v6.12.1.tar.gz")

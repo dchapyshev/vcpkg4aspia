@@ -1,3 +1,3 @@
-set(qtwayland_HASH "1bf50e38615010877e21f664b941d5227827cc4086631de885f7aff1e8c73fef9fcbbd7453b3132284134875458e748358fcdf3c823862f511178f63e6bc9918")
-set(qtwayland_URL "https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtwayland-everywhere-src-6.11.2.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.11/6.11.2/submodules/qtwayland-everywhere-src-6.11.2.tar.xz")
-set(qtwayland_FILENAME "qtwayland-everywhere-src-6.11.2.tar.xz")
+set(qtwayland_HASH "c4e0ab9a8d27dcb5c7328e8f28fc9d404e67cfbb9f3cef7df25b5c6e81e1b9a816e82e7a29d249d0b17b62f8955b5e9f394c58ad5c98b9ea0b1d2249d48c515a")
+set(qtwayland_URL "https://download.qt.io/archive/qt/6.12/6.12.1/submodules/qtwayland-everywhere-src-6.12.1.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.12/6.12.1/submodules/qtwayland-everywhere-src-6.12.1.tar.xz")
+set(qtwayland_FILENAME "qtwayland-everywhere-src-6.12.1.tar.xz")

@@ -2,7 +2,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO osamu620/OpenHTJ2K
     REF "v${VERSION}"
-    SHA512 082b5da192216a49466ea17420c9c005b32cfb20e0875e072119285b1c990efb3a80ea810baa9e984aeecef8a625fd25e03035baf7b8d9630e20077f8169d861
+    SHA512 a5490fe5b2970ba48499ca281798c4f3cbe559314160ff302b7df7f965ca5d13f780aad69be4ef8d17adc106380f906ee03dcfafc8ad545f803dbf196ecd3f85
     HEAD_REF main
 )
 
@@ -39,7 +39,7 @@ vcpkg_fixup_pkgconfig()
 # OHTJ2K_STATIC is defined; the CMake target and the .pc file define it for
 # the static library, but code that only includes the headers does not.
 if(VCPKG_LIBRARY_LINKAGE STREQUAL "static")
-    foreach(header IN ITEMS decoder.hpp encoder.hpp)
+    foreach(header IN ITEMS decoder.hpp encoder.hpp openhtj2k_message.hpp)
         vcpkg_replace_string("${CURRENT_PACKAGES_DIR}/include/open_htj2k/interface/${header}"
             "#if defined(_MSC_VER) && !defined(OHTJ2K_STATIC)"
             "#if 0 // static library"
@@ -50,7 +50,9 @@ endif()
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include")
 
 if("tools" IN_LIST FEATURES)
-    vcpkg_copy_tools(TOOL_NAMES open_htj2k_dec open_htj2k_enc AUTO_CLEAN)
+    vcpkg_copy_tools(TOOL_NAMES open_htj2k_dec open_htj2k_enc open_htj2k_transcode AUTO_CLEAN)
 endif()
+
+vcpkg_copy_pdbs()
 
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")

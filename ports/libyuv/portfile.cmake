@@ -1,17 +1,21 @@
 vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
     URL https://chromium.googlesource.com/libyuv/libyuv
-    REF 9f751100d276c7a5a6aed2f35822f10730012a86
+    REF 8aca34a98df00659add505a4997f83c8475a19fb
     # Check https://chromium.googlesource.com/libyuv/libyuv/+/refs/heads/main/include/libyuv/version.h for a version!
     PATCHES
-        cmake.diff
+        cmake.patch
+        fix-android-sme.patch
         aspia_neon-detect.diff
-        aspia_clip-limits.diff
 )
+
+file(COPY "${CMAKE_CURRENT_LIST_DIR}/libyuv-config.cmake.in" DESTINATION "${SOURCE_PATH}")
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
     FEATURES
         tools BUILD_TOOLS
+    INVERTED_FEATURES
+        jpeg LIBYUV_DISABLE_JPEG
 )
 
 vcpkg_cmake_get_vars(cmake_vars_file)
@@ -78,7 +82,6 @@ endif()
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include")
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/share")
 
-file(COPY "${CMAKE_CURRENT_LIST_DIR}/libyuv-config.cmake" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/usage" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")
 
 vcpkg_cmake_get_vars(cmake_vars_file)

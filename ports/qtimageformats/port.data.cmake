@@ -1,3 +1,3 @@
-set(qtimageformats_HASH "3d50005ccba1925c0fc3186ad41f45db540d9eab4040ca4c3f6b5e85e5f7be690aac29cb7662a795af5728942e4865f4cdc579ec8336feb296c41ea13f75f3bd")
-set(qtimageformats_URL "https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtimageformats-everywhere-src-6.11.2.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.11/6.11.2/submodules/qtimageformats-everywhere-src-6.11.2.tar.xz")
-set(qtimageformats_FILENAME "qtimageformats-everywhere-src-6.11.2.tar.xz")
+set(qtimageformats_HASH "33ee0b8706e487f8dc91778bee0b61c126daaf1a3fca39a701842936f4f56923f590d7439669013ee6462ffc1c266d0a67b941256af7dbcbbe98be72d40b944e")
+set(qtimageformats_URL "https://download.qt.io/archive/qt/6.12/6.12.1/submodules/qtimageformats-everywhere-src-6.12.1.tar.xz;https://mirrors.ocf.berkeley.edu/qt/archive/qt/6.12/6.12.1/submodules/qtimageformats-everywhere-src-6.12.1.tar.xz")
+set(qtimageformats_FILENAME "qtimageformats-everywhere-src-6.12.1.tar.xz")
