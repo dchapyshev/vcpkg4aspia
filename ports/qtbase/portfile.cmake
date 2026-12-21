@@ -31,9 +31,10 @@ set(${PORT}_PATCHES
         use_inotify_on_freebsd.patch
         silence-winrtbase-coroutine-warnings.diff
         md4c.diff
-        QTBUG-150017.patch # https://codereview.qt-project.org/c/qt/qtbase/+/773635
+        aspia_QTBUG-150017.patch # https://codereview.qt-project.org/c/qt/qtbase/+/773635
         aspia_win7.patch # Windows 7 support (legacy shims)
         aspia_x11.patch # static linking of the X11/xcb libraries
+        aspia_timezone.patch # Windows build without FEATURE_timezone_locale
 )
 
 if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
@@ -182,6 +183,10 @@ list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_splashscreen:BOOL=OFF)
 list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_tiff:BOOL=OFF)
 list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_webp:BOOL=OFF)
 # list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_whatsthis:BOOL=OFF) # Needed for qttools
+if(VCPKG_TARGET_IS_WINDOWS AND NOT "icu" IN_LIST FEATURES)
+    # The tables of the localized time zone names add 3.75 MB to each executable.
+    list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_timezone_locale:BOOL=OFF)
+endif()
 
 # Network features:
  vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_NET_OPTIONS

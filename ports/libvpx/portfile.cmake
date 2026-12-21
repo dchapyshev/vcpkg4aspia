@@ -15,7 +15,7 @@ vcpkg_from_github(
         # mingw shared .dll patch
         0008-enable-shared-on-mingw.patch
         # VP9 without lag copies only the changed blocks into the lookahead, like VP8 does.
-        0009-vp9-lookahead-copy-active-blocks.patch
+        aspia_vp9-lookahead-copy-active-blocks.patch
 )
 
 if(CMAKE_HOST_WIN32)
