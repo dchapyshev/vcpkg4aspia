@@ -379,7 +379,10 @@
     "harfbuzz": {
       "description": "Use harfbuzz",
       "dependencies": [
-        "harfbuzz",
+        {
+          "name": "harfbuzz",
+          "default-features": false
+        },
         {
           "name": "qtbase",
           "default-features": false,

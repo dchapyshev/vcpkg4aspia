@@ -32,6 +32,7 @@ set(${PORT}_PATCHES
         aspia_win7.patch # Windows 7 support (legacy shims)
         aspia_x11.patch # static linking of the X11/xcb libraries
         aspia_timezone.patch # Windows build without FEATURE_timezone_locale
+        aspia_freetype.patch # The applications do not need the FreeType engine on Windows and macOS
 )
 
 if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
@@ -180,6 +181,14 @@ list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_cpp_winrt:BOOL=OFF)
 list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_textodfwriter:BOOL=OFF)
 list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_imageformat_jpeg:BOOL=OFF)
 # list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_mdiarea:BOOL=OFF) # Needed for qttools
+list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_http:BOOL=OFF)
+list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_ssl:BOOL=OFF)
+list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_schannel:BOOL=OFF)
+list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_securetransport:BOOL=OFF)
+if(NOT VCPKG_TARGET_IS_WINDOWS)
+    # On Windows, the windows11 style needs it for the shadows of the menus.
+    list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_graphicsview:BOOL=OFF)
+endif()
 list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_splashscreen:BOOL=OFF)
 list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_tiff:BOOL=OFF)
 list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_webp:BOOL=OFF)

@@ -1,0 +1,54 @@
+--- a/src/plugins/platforms/cocoa/qcocoaintegration.mm
++++ b/src/plugins/platforms/cocoa/qcocoaintegration.mm
+@@ -89,12 +89,7 @@ static QCocoaIntegration::Options parseOptions(const QStringList &paramList)
+ {
+     QCocoaIntegration::Options options;
+     for (const QString &param : paramList) {
+-#ifndef QT_NO_FREETYPE
+-        if (param == "fontengine=freetype"_L1)
+-            options |= QCocoaIntegration::UseFreeTypeFontEngine;
+-        else
+-#endif
+-            qWarning() << "Unknown option" << param;
++        qWarning() << "Unknown option" << param;
+     }
+     return options;
+ }
+@@ -120,12 +115,7 @@ QCocoaIntegration::QCocoaIntegration(const QStringList &paramList)
+         qWarning("Creating multiple Cocoa platform integrations is not supported");
+     mInstance = this;
+ 
+-#ifndef QT_NO_FREETYPE
+-    if (mOptions.testFlag(UseFreeTypeFontEngine))
+-        mFontDb.reset(new QCoreTextFontDatabaseEngineFactory<QFontEngineFT>);
+-    else
+-#endif
+-        mFontDb.reset(new QCoreTextFontDatabaseEngineFactory<QCoreTextFontEngine>);
++    mFontDb.reset(new QCoreTextFontDatabaseEngineFactory<QCoreTextFontEngine>);
+ 
+     auto icStrs = QPlatformInputContextFactory::requested();
+     icStrs.isEmpty() ? mInputContext.reset(new QCocoaInputContext)
+--- a/src/plugins/platforms/windows/qwindowsintegration.cpp
++++ b/src/plugins/platforms/windows/qwindowsintegration.cpp
+@@ -17,9 +17,6 @@
+ #if QT_CONFIG(directwrite3)
+ #include <QtGui/private/qwindowsdirectwritefontdatabase_p.h>
+ #endif
+-#ifndef QT_NO_FREETYPE
+-#  include <QtGui/private/qwindowsfontdatabase_ft_p.h>
+-#endif
+ #include <QtGui/private/qwindowsfontdatabase_p.h>
+ #if QT_CONFIG(clipboard)
+ #  include "qwindowsclipboard.h"
+@@ -485,11 +482,6 @@ QWindowsStaticOpenGLContext *QWindowsIntegration::staticOpenGLContext()
+ QPlatformFontDatabase *QWindowsIntegration::fontDatabase() const
+ {
+     if (!d->m_fontDatabase) {
+-#ifndef QT_NO_FREETYPE
+-        if (d->m_options & QWindowsIntegration::FontDatabaseFreeType)
+-            d->m_fontDatabase = new QWindowsFontDatabaseFT;
+-        else
+-#endif // QT_NO_FREETYPE
+ #if QT_CONFIG(directwrite3)
+         /* IDWriteFontFace3 is only reportedly available starting with Windows 10. This change is necessary starting
+         with Qt 6.8, where DirectWrite is used by default to populate the font database. 
