@@ -8,6 +8,7 @@ vcpkg_download_distfile(
 vcpkg_extract_source_archive(SOURCE_PATH
     ARCHIVE "${ARCHIVE}"
     PATCHES
+        aspia_data-filter.patch # Only the data that Qt and SQLite use.
         disable-static-prefix.patch # https://gitlab.kitware.com/cmake/cmake/-/issues/16617; also mingw.
         fix_parallel_build_on_windows.patch
         fix-python-path-with-spaces.patch

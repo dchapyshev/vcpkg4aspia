@@ -1,0 +1,12 @@
+--- a/source/data/Makefile.in
++++ b/source/data/Makefile.in
+@@ -239,8 +239,9 @@
+ 	@echo "Unpacking $(ICUDATA_SOURCE_ARCHIVE) and generating $@ (list of data files)"
+ 	@-$(RMV) $@
+ 	$(INVOKE) $(TOOLBINDIR)/icupkg -d $(BUILDDIR) --list -x \* $(ICUDATA_SOURCE_ARCHIVE) -o $@
++	grep -E '^(coll/|brkitr/|(keyTypeData|timezoneTypes)\.res$$|(uemoji|ulayout|unames)\.icu$$|nfkc(_cf|_scf)?\.nrm$$)' $@ > $@.tmp && mv $@.tmp $@
+ else
+ 	@echo "$@" > $@
+ endif
+ endif
+ 
