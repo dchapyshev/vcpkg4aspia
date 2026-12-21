@@ -61,6 +61,7 @@
       ]
     },
     "linguist": {
+      "$aspia": "The dependencies on designer and qml are removed.",
       "description": "Build Qt Linguist components"
     },
     "qdbus": {

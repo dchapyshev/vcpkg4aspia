@@ -172,10 +172,11 @@ list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_pkg_config:BOOL=ON)
 #list(APPEND FEATURE_CORE_OPTIONS -DCMAKE_DISABLE_FIND_PACKAGE_WrapAtomic:BOOL=ON) # Cannot be disabled on x64 platforms
 #list(APPEND FEATURE_CORE_OPTIONS -DCMAKE_DISABLE_FIND_PACKAGE_WrapRt:BOOL=ON) # Cannot be disabled on osx
 
-# For Aspia: Needed for Windows 7 support (to prevent CoIncrementMTAUsage function usage).
+# ASPIA BEGIN: added, turns off the features that the applications do not use.
+# Needed for Windows 7 support (to prevent CoIncrementMTAUsage function usage).
 list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_cpp_winrt:BOOL=OFF)
 
-# For Aspia: Disable unused features.
+# Disable unused features.
 # list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_textmarkdownreader:BOOL=OFF)
 # list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_textmarkdownwriter:BOOL=OFF)
 list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_textodfwriter:BOOL=OFF)
@@ -197,6 +198,7 @@ if(VCPKG_TARGET_IS_WINDOWS AND NOT "icu" IN_LIST FEATURES)
     # The tables of the localized time zone names add 3.75 MB to each executable.
     list(APPEND FEATURE_CORE_OPTIONS -DFEATURE_timezone_locale:BOOL=OFF)
 endif()
+# ASPIA END
 
 # Network features:
  vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_NET_OPTIONS
@@ -534,7 +536,7 @@ if(installed_to_host)
 endif()
 set(_file "${CMAKE_CURRENT_LIST_DIR}/qt.conf.in")
 set(REL_PATH "")
-set(REL_HOST_TO_DATA "${CURRENT_INSTALLED_DIR}")
+set(REL_HOST_TO_DATA "${CURRENT_INSTALLED_DIR}") # ASPIA: was "\${CURRENT_INSTALLED_DIR}/", qt.conf.in is changed too.
 set(LIBEXEC_DEBUG_SUFFIX "")
 configure_file("${_file}" "${CURRENT_PACKAGES_DIR}/tools/Qt6/qt_release.conf" @ONLY) # For vcpkg-qmake
 set(BACKUP_CURRENT_INSTALLED_DIR "${CURRENT_INSTALLED_DIR}")
@@ -544,18 +546,19 @@ set(CURRENT_HOST_INSTALLED_DIR "${CURRENT_INSTALLED_DIR}${installed_to_host}")
 
 ## Configure installed qt.conf
 set(REL_HOST_TO_DATA "${host_to_installed}")
-configure_file("${_file}" "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin/_qt.conf")
+configure_file("${_file}" "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin/_qt.conf") # ASPIA: was qt.conf, see the block below.
 set(REL_PATH debug/)
 if(VCPKG_TARGET_IS_WINDOWS)
     set(LIBEXEC_DEBUG_SUFFIX "/debug")
 endif()
-configure_file("${_file}" "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin/_qt.debug.conf")
+configure_file("${_file}" "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin/_qt.debug.conf") # ASPIA: was qt.debug.conf, see the block below.
 
 set(CURRENT_INSTALLED_DIR "${BACKUP_CURRENT_INSTALLED_DIR}")
 set(CURRENT_HOST_INSTALLED_DIR "${BACKUP_CURRENT_HOST_INSTALLED_DIR}")
-set(REL_HOST_TO_DATA "${CURRENT_INSTALLED_DIR}")
+set(REL_HOST_TO_DATA "${CURRENT_INSTALLED_DIR}") # ASPIA: was "\${CURRENT_INSTALLED_DIR}/".
 configure_file("${_file}" "${CURRENT_PACKAGES_DIR}/tools/Qt6/qt_debug.conf" @ONLY) # For vcpkg-qmake
 
+# ASPIA BEGIN: added, qmake of each configuration gets its qt.conf with the full paths.
 file(COPY "${CURRENT_PACKAGES_DIR}/tools/Qt6/qt_release.conf" DESTINATION "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin")
 file(RENAME "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin/qt_release.conf" "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin/qt.conf")
 
@@ -566,6 +569,7 @@ else()
 endif()
 file(COPY "${CURRENT_PACKAGES_DIR}/tools/Qt6/qt_debug.conf" DESTINATION "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin/debug")
 file(RENAME "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin/debug/qt_debug.conf" "${CURRENT_PACKAGES_DIR}/tools/Qt6/bin/debug/qt.conf")
+# ASPIA END
 
 # target_qt_conf exists iff CMAKE_CROSSCOMPILING
 # cf. qt_generate_qmake_and_qtpaths_wrapper_for_target in <src>/cmake/QtQmakeHelpers.cmake

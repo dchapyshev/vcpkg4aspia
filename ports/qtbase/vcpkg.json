@@ -1,4 +1,5 @@
 {
+  "$aspia": "Dependencies of the features xcb and xcb-sm are added.",
   "name": "qtbase",
   "version": "6.12.1",
   "port-version": 1,
@@ -380,6 +381,7 @@
       "description": "Use harfbuzz",
       "dependencies": [
         {
+          "$aspia": "Without the default features, because they add FreeType to the applications.",
           "name": "harfbuzz",
           "default-features": false
         },

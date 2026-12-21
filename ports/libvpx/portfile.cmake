@@ -82,7 +82,7 @@ if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
         set(LIBVPX_TARGET_VS "vs15")
     endif()
 
-    set(OPTIONS --disable-examples --disable-tools --disable-docs --enable-pic --disable-dependency-tracking --disable-vp8-encoder)
+    set(OPTIONS --disable-examples --disable-tools --disable-docs --enable-pic --disable-dependency-tracking --disable-vp8-encoder) # ASPIA: --disable-vp8-encoder is added.
 
     # Force VS generation to avoids Unix-style rules that break with cl/ar semantics
     list(APPEND OPTIONS --enable-external-build)
@@ -108,8 +108,10 @@ if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
             "${SOURCE_PATH}/configure"
             --target=${LIBVPX_TARGET_ARCH}-${LIBVPX_TARGET_VS}
             ${LIBVPX_CRT_LINKAGE}
+            # ASPIA BEGIN: --enable-realtime-only and --enable-runtime-cpu-detect are added.
             --enable-realtime-only
             --enable-runtime-cpu-detect
+            # ASPIA END
             ${OPTIONS}
             --as=nasm
         WORKING_DIRECTORY "${CURRENT_BUILDTREES_DIR}/${TARGET_TRIPLET}-tmp"
@@ -158,7 +160,7 @@ if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
 
 else()
 
-    set(OPTIONS --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-pic --disable-vp8-encoder --enable-realtime-only)
+    set(OPTIONS --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-pic --disable-vp8-encoder --enable-realtime-only) # ASPIA: --disable-vp8-encoder and --enable-realtime-only are added.
 
     set(OPTIONS_DEBUG --enable-debug-libs --enable-debug --prefix=${CURRENT_PACKAGES_DIR}/debug)
     set(OPTIONS_RELEASE --prefix=${CURRENT_PACKAGES_DIR})
@@ -221,12 +223,13 @@ else()
             set(LIBVPX_TARGET "generic-gnu")
         endif()
     elseif(VCPKG_TARGET_IS_ANDROID)
-        # generic-gnu builds only the C code, without NEON
+        # ASPIA BEGIN: was generic-gnu for all architectures, it builds only the C code, without NEON.
         if(VCPKG_TARGET_ARCHITECTURE STREQUAL arm64)
             set(LIBVPX_TARGET "arm64-android-gcc")
         else()
             set(LIBVPX_TARGET "generic-gnu")
         endif()
+        # ASPIA END
         # Settings
         if(VCPKG_TARGET_ARCHITECTURE STREQUAL x86)
             list(APPEND OPTIONS --disable-sse4_1 --disable-avx --disable-avx2 --disable-avx512)
@@ -234,14 +237,17 @@ else()
             list(APPEND OPTIONS --disable-avx --disable-avx2 --disable-avx512)
         elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL arm)
             list(APPEND OPTIONS --enable-thumb --disable-neon)
+        # ASPIA: the branch for arm64 with --enable-thumb is removed.
         endif()
         # Set environment variables for configure
         set(ENV{AS} ${VCPKG_DETECTED_CMAKE_C_COMPILER})
         set(ENV{LDFLAGS} "${LDFLAGS} --target=${VCPKG_DETECTED_CMAKE_C_COMPILER_TARGET}")
-        # Set clang target. Through the environment, not --extra-cflags: configure probes the -march
+        # Set clang target
+        # ASPIA BEGIN: was --extra-cflags and --extra-cxxflags. Now the environment, because configure probes the -march
         # options for NEON before it applies --extra-cflags.
         set(ENV{CFLAGS} "--target=${VCPKG_DETECTED_CMAKE_C_COMPILER_TARGET}")
         set(ENV{CXXFLAGS} "--target=${VCPKG_DETECTED_CMAKE_CXX_COMPILER_TARGET}")
+        # ASPIA END
         # Unset nasm and let AS do its job
         unset(AS_NASM)
     elseif(VCPKG_TARGET_IS_OSX)

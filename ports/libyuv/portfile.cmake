@@ -18,6 +18,7 @@ vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
         jpeg LIBYUV_DISABLE_JPEG
 )
 
+# ASPIA BEGIN: added, clang-cl builds the library on Windows.
 vcpkg_cmake_get_vars(cmake_vars_file)
 include("${cmake_vars_file}")
 if (VCPKG_DETECTED_CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND NOT VCPKG_TARGET_IS_UWP)
@@ -59,12 +60,13 @@ if (VCPKG_DETECTED_CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND NOT VCPKG_TARGET_IS
             -DCMAKE_CXX_FLAGS=${VCPKG_DETECTED_CMAKE_CXX_FLAGS}
             -DCMAKE_C_FLAGS=${VCPKG_DETECTED_CMAKE_C_FLAGS})
 endif ()
+# ASPIA END
 
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
         ${FEATURE_OPTIONS}
-        ${BUILD_OPTIONS}
+        ${BUILD_OPTIONS} # ASPIA: added, the options of clang-cl.
     OPTIONS_DEBUG
         -DBUILD_TOOLS=OFF
 )
