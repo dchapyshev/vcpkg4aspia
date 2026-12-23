@@ -39,6 +39,14 @@ vcpkg_cmake_configure(
         -DENABLE_TESTS=OFF
         -DENABLE_TOOLS=OFF
         -DTHREADS_PREFER_PTHREAD_FLAG=ON
+        # ASPIA BEGIN: added, only the encoder for real time and 8-bit video is necessary. dav1d is
+        # the decoder.
+        -DCONFIG_REALTIME_ONLY=1
+        -DCONFIG_AV1_DECODER=0
+        -DCONFIG_AV1_HIGHBITDEPTH=0
+        -DCONFIG_DENOISE=0
+        -DCONFIG_QUANT_MATRIX=0
+        # ASPIA END
         ${aom_nasm_compiler}
         "-DPERL_EXECUTABLE=${PERL}"
 )
