@@ -2,9 +2,9 @@ vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
     URL "https://aomedia.googlesource.com/aom"
     # ASPIA BEGIN: was the release 3.15.3 (b141d9c45db236335351c8a4b2a14b3ade27c937) with FETCH_REF.
-    # This is the commit of main that WebRTC uses. It encodes screen content more quickly, and no
+    # This is the last commit of main on 2026-12-23. It encodes screen content more quickly, and no
     # release has these changes.
-    REF cdd1b3b53097f9c09db4e9b20291a8027d1e2ba2
+    REF e0998479b3383b3e7f1cc62b5d8d44594e99287e
     # ASPIA END
     HEAD_REF main
     PATCHES
