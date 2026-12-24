@@ -1,8 +1,11 @@
 vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
     URL "https://aomedia.googlesource.com/aom"
-    REF b141d9c45db236335351c8a4b2a14b3ade27c937
-    FETCH_REF "v${VERSION}"
+    # ASPIA BEGIN: was the release 3.15.3 (b141d9c45db236335351c8a4b2a14b3ade27c937) with FETCH_REF.
+    # This is the commit of main that WebRTC uses. It encodes screen content more quickly, and no
+    # release has these changes.
+    REF cdd1b3b53097f9c09db4e9b20291a8027d1e2ba2
+    # ASPIA END
     HEAD_REF main
     PATCHES
         aom-rename-static.diff
@@ -18,7 +21,8 @@ if(VCPKG_TARGET_ARCHITECTURE MATCHES "^(x86|x64)$")
 endif()
 
 set(aom_target_cpu "")
-if(VCPKG_TARGET_IS_UWP OR (VCPKG_TARGET_IS_WINDOWS AND VCPKG_TARGET_ARCHITECTURE MATCHES "^arm"))
+# ASPIA: was MATCHES "^arm", clang-cl builds the NEON code for ARM64.
+if(VCPKG_TARGET_IS_UWP OR (VCPKG_TARGET_IS_WINDOWS AND VCPKG_TARGET_ARCHITECTURE STREQUAL "arm"))
     # UWP + aom's assembler files result in weirdness and build failures
     # Also, disable assembly on ARM and ARM64 Windows to fix compilation issues.
     set(aom_target_cpu "-DAOM_TARGET_CPU=generic")
@@ -28,10 +32,46 @@ if(VCPKG_TARGET_ARCHITECTURE STREQUAL "arm" AND VCPKG_TARGET_IS_LINUX)
     set(aom_target_cpu "-DENABLE_NEON=OFF")
 endif()
 
+# ASPIA BEGIN: added, clang-cl builds the library on Windows. The encoder is faster than with MSVC.
+vcpkg_cmake_get_vars(cmake_vars_file)
+include("${cmake_vars_file}")
+if(VCPKG_DETECTED_CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND NOT VCPKG_TARGET_IS_UWP)
+    vcpkg_find_acquire_program(CLANG)
+    get_filename_component(CLANG "${CLANG}" DIRECTORY)
+
+    if(VCPKG_TARGET_ARCHITECTURE STREQUAL "arm")
+        set(CLANG_TARGET "arm")
+    elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL "arm64")
+        set(CLANG_TARGET "aarch64")
+    elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL "x86")
+        set(CLANG_TARGET "i686")
+    elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL "x64")
+        set(CLANG_TARGET "x86_64")
+    else()
+        message(FATAL_ERROR "Unsupported target architecture")
+    endif()
+
+    string(APPEND VCPKG_DETECTED_CMAKE_CXX_FLAGS " --target=${CLANG_TARGET}-pc-windows-msvc")
+    string(APPEND VCPKG_DETECTED_CMAKE_C_FLAGS " --target=${CLANG_TARGET}-pc-windows-msvc")
+
+    # clang-cl does not know this flag of the triplets.
+    string(REPLACE "/volatileMetadata-" "" VCPKG_CXX_FLAGS_RELEASE "${VCPKG_CXX_FLAGS_RELEASE}")
+    string(REPLACE "/volatileMetadata-" "" VCPKG_C_FLAGS_RELEASE "${VCPKG_C_FLAGS_RELEASE}")
+
+    set(aom_clang_options
+        "-DCMAKE_CXX_COMPILER=${CLANG}/clang-cl.exe"
+        "-DCMAKE_C_COMPILER=${CLANG}/clang-cl.exe"
+        "-DCMAKE_CXX_FLAGS=${VCPKG_DETECTED_CMAKE_CXX_FLAGS}"
+        "-DCMAKE_C_FLAGS=${VCPKG_DETECTED_CMAKE_C_FLAGS}"
+    )
+endif()
+# ASPIA END
+
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
         ${aom_target_cpu}
+        ${aom_clang_options} # ASPIA: added, the options of clang-cl.
         -DENABLE_APPS=OFF
         -DENABLE_DOCS=OFF
         -DENABLE_EXAMPLES=OFF
@@ -65,6 +105,6 @@ vcpkg_install_copyright(FILE_LIST
     "${SOURCE_PATH}/LICENSE"
     "${SOURCE_PATH}/PATENTS"
     "${SOURCE_PATH}/third_party/fastfeat/LICENSE"
-    "${SOURCE_PATH}/third_party/vector/LICENSE"
+    # ASPIA: third_party/vector/LICENSE is removed, this commit does not have the file.
     "${SOURCE_PATH}/third_party/x86inc/LICENSE"
 )
