@@ -14,8 +14,6 @@ vcpkg_from_github(
         0007-msvc-use-Fo-in-toolchain-probe.patch
         # mingw shared .dll patch
         0008-enable-shared-on-mingw.patch
-        # VP9 without lag copies only the changed blocks into the lookahead, like VP8 does.
-        aspia_vp9-lookahead-copy-active-blocks.patch
 )
 
 if(CMAKE_HOST_WIN32)
@@ -82,7 +80,7 @@ if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
         set(LIBVPX_TARGET_VS "vs15")
     endif()
 
-    set(OPTIONS --disable-examples --disable-tools --disable-docs --enable-pic --disable-dependency-tracking --disable-vp8-encoder) # ASPIA: --disable-vp8-encoder is added.
+    set(OPTIONS --disable-examples --disable-tools --disable-docs --enable-pic --disable-dependency-tracking --disable-vp8-encoder --disable-vp9-encoder) # ASPIA: --disable-vp8-encoder and --disable-vp9-encoder are added.
 
     # Force VS generation to avoids Unix-style rules that break with cl/ar semantics
     list(APPEND OPTIONS --enable-external-build)
@@ -108,10 +106,7 @@ if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
             "${SOURCE_PATH}/configure"
             --target=${LIBVPX_TARGET_ARCH}-${LIBVPX_TARGET_VS}
             ${LIBVPX_CRT_LINKAGE}
-            # ASPIA BEGIN: --enable-realtime-only and --enable-runtime-cpu-detect are added.
-            --enable-realtime-only
-            --enable-runtime-cpu-detect
-            # ASPIA END
+            --enable-runtime-cpu-detect # ASPIA: added.
             ${OPTIONS}
             --as=nasm
         WORKING_DIRECTORY "${CURRENT_BUILDTREES_DIR}/${TARGET_TRIPLET}-tmp"
@@ -160,7 +155,7 @@ if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
 
 else()
 
-    set(OPTIONS --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-pic --disable-vp8-encoder --enable-realtime-only) # ASPIA: --disable-vp8-encoder and --enable-realtime-only are added.
+    set(OPTIONS --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-pic --disable-vp8-encoder --disable-vp9-encoder) # ASPIA: --disable-vp8-encoder and --disable-vp9-encoder are added.
 
     set(OPTIONS_DEBUG --enable-debug-libs --enable-debug --prefix=${CURRENT_PACKAGES_DIR}/debug)
     set(OPTIONS_RELEASE --prefix=${CURRENT_PACKAGES_DIR})
