@@ -1,0 +1,80 @@
+diff --git a/av1/encoder/frame_motion.c b/av1/encoder/frame_motion.c
+index 0f1b089..e2a39ff 100644
+--- a/av1/encoder/frame_motion.c
++++ b/av1/encoder/frame_motion.c
+@@ -266,3 +266,28 @@ void av1_detect_frame_motion(AV1_COMP *cpi, const YV12_BUFFER_CONFIG *src,
+           ? 0
+           : AOMMIN(info->num_misses + 1, FRAME_MOTION_MAX_MISSES);
+ }
++
++// In text, most pixels are equal to their left neighbor. Camera content has
++// noise and gradients.
++static bool is_text_block(const YV12_BUFFER_CONFIG *src, int x, int y) {
++  const uint8_t *buf = luma_at(src, x, y);
++  int num_equal = 0;
++  for (int r = 0; r < FM_BLOCK; ++r) {
++    for (int c = 1; c < FM_BLOCK; ++c) num_equal += buf[c] == buf[c - 1];
++    buf += src->y_stride;
++  }
++  return 2 * num_equal >= FM_BLOCK * (FM_BLOCK - 1);
++}
++
++bool av1_is_text_changed(const AV1_COMP *cpi, const YV12_BUFFER_CONFIG *src,
++                         const YV12_BUFFER_CONFIG *last_src) {
++  int samples[FM_SAMPLES];
++  if (!sample_changed_blocks(cpi, src, last_src, samples)) return false;
++  const int cols = src->y_crop_width / FM_BLOCK;
++  int num_text = 0;
++  for (int i = 0; i < FM_SAMPLES; ++i) {
++    num_text += is_text_block(src, samples[i] % cols * FM_BLOCK,
++                              samples[i] / cols * FM_BLOCK);
++  }
++  return 2 * num_text >= FM_SAMPLES;
++}
+diff --git a/av1/encoder/frame_motion.h b/av1/encoder/frame_motion.h
+index 3a50c94..59aa9b6 100644
+--- a/av1/encoder/frame_motion.h
++++ b/av1/encoder/frame_motion.h
+@@ -12,6 +12,8 @@
+ #ifndef AOM_AV1_ENCODER_FRAME_MOTION_H_
+ #define AOM_AV1_ENCODER_FRAME_MOTION_H_
+ 
++#include <stdbool.h>
++
+ #include "av1/common/mv.h"
+ 
+ #ifdef __cplusplus
+@@ -54,6 +56,15 @@ void av1_detect_frame_motion(struct AV1_COMP *cpi,
+                              const struct yv12_buffer_config *src,
+                              const struct yv12_buffer_config *last_src);
+ 
++/*!\brief Returns true when at least half of the sampled changed blocks of src
++ * look like text or other computer graphics.
++ *
++ * Has the same requirements as av1_detect_frame_motion().
++ */
++bool av1_is_text_changed(const struct AV1_COMP *cpi,
++                         const struct yv12_buffer_config *src,
++                         const struct yv12_buffer_config *last_src);
++
+ #ifdef __cplusplus
+ }  // extern "C"
+ #endif
+diff --git a/av1/encoder/ratectrl.c b/av1/encoder/ratectrl.c
+index fdf9788..eb4ebc0 100644
+--- a/av1/encoder/ratectrl.c
++++ b/av1/encoder/ratectrl.c
+@@ -3458,8 +3458,11 @@ void av1_rc_scene_detection_onepass_rt(AV1_COMP *cpi,
+           // Blocks of a scaled frame or layer cannot use the vectors.
+           cpi->frame_motion.num_mvs = 0;
+         }
+-        // The detector misses single frames of a fast move.
+-        if (cpi->frame_motion.num_misses < FRAME_MOTION_MAX_MISSES) {
++        // The detector misses single frames of a fast move. The fixed partition
++        // of the high motion mode is for camera content, text needs palette
++        // and small blocks.
++        if (cpi->frame_motion.num_misses < FRAME_MOTION_MAX_MISSES ||
++            av1_is_text_changed(cpi, unscaled_src, unscaled_last_src)) {
+           cpi->rc.high_motion_content_screen_rtc = 0;
+         }
+       }
