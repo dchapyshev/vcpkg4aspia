@@ -67,11 +67,18 @@ if(VCPKG_DETECTED_CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND NOT VCPKG_TARGET_IS_UW
 endif()
 # ASPIA END
 
+# ASPIA BEGIN: added, the NDK does not have the default assembler of aom ("as").
+if(VCPKG_TARGET_IS_ANDROID AND VCPKG_TARGET_ARCHITECTURE MATCHES "^arm")
+    set(aom_asm_compiler "-DCMAKE_ASM_COMPILER=${VCPKG_DETECTED_CMAKE_C_COMPILER}")
+endif()
+# ASPIA END
+
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
         ${aom_target_cpu}
         ${aom_clang_options} # ASPIA: added, the options of clang-cl.
+        ${aom_asm_compiler} # ASPIA: added, the assembler for Android.
         -DENABLE_APPS=OFF
         -DENABLE_DOCS=OFF
         -DENABLE_EXAMPLES=OFF
