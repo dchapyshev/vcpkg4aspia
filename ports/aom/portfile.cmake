@@ -2,13 +2,18 @@ vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
     URL "https://aomedia.googlesource.com/aom"
     # ASPIA BEGIN: was the release 3.15.3 (b141d9c45db236335351c8a4b2a14b3ade27c937) with FETCH_REF.
-    # This is the last commit of main on 2026-12-23. It encodes screen content more quickly, and no
+    # This is the last commit of main on 2026-12-27. It encodes screen content more quickly, and no
     # release has these changes.
-    REF e0998479b3383b3e7f1cc62b5d8d44594e99287e
+    REF 8054d70ba7eb3c832d2e2d69d0994b844da30b62
     # ASPIA END
     HEAD_REF main
     PATCHES
         aom-rename-static.diff
+        # ASPIA BEGIN: added, these changes are in review. Remove a patch when main has its change.
+        aspia_rtc_frame_motion.patch # https://aomedia-review.googlesource.com/c/aom/+/225541
+        aspia_rtc_moved_blocks.patch # https://aomedia-review.googlesource.com/c/aom/+/225542
+        aspia_rtc_ref_frame_costs.patch # https://aomedia-review.googlesource.com/c/aom/+/226061
+        # ASPIA END
 )
 
 vcpkg_find_acquire_program(PERL)

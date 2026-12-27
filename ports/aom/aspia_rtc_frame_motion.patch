@@ -1,0 +1,535 @@
+diff --git a/av1/av1.cmake b/av1/av1.cmake
+index bf5e0abc38..5f6e6b5942 100644
+--- a/av1/av1.cmake
++++ b/av1/av1.cmake
+@@ -173,6 +173,8 @@ list(APPEND AOM_AV1_ENCODER_SOURCES
+             "${AOM_ROOT}/av1/encoder/external_partition.h"
+             "${AOM_ROOT}/av1/encoder/firstpass.c"
+             "${AOM_ROOT}/av1/encoder/firstpass.h"
++            "${AOM_ROOT}/av1/encoder/frame_motion.c"
++            "${AOM_ROOT}/av1/encoder/frame_motion.h"
+             "${AOM_ROOT}/av1/encoder/global_motion.c"
+             "${AOM_ROOT}/av1/encoder/global_motion.h"
+             "${AOM_ROOT}/av1/encoder/global_motion_facade.c"
+diff --git a/av1/encoder/encoder.h b/av1/encoder/encoder.h
+index 1910d8ec52..1da0998d83 100644
+--- a/av1/encoder/encoder.h
++++ b/av1/encoder/encoder.h
+@@ -44,6 +44,7 @@
+ #include "av1/encoder/encodemb.h"
+ #include "av1/encoder/external_partition.h"
+ #include "av1/encoder/firstpass.h"
++#include "av1/encoder/frame_motion.h"
+ #include "av1/encoder/global_motion.h"
+ #include "av1/encoder/level.h"
+ #include "av1/encoder/lookahead.h"
+@@ -3778,6 +3779,11 @@ typedef struct AV1_COMP {
+    */
+   int src_sad_blk_alloc_size;
+ 
++  /*!
++   * Whole pixel motion shared by the changed blocks of the current frame.
++   */
++  FrameMotionInfo frame_motion;
++
+   /*!
+    * SSE between the current frame and the reconstructed last frame
+    * It is only used for CBR mode.
+diff --git a/av1/encoder/frame_motion.c b/av1/encoder/frame_motion.c
+new file mode 100644
+index 0000000000..0f1b08992e
+--- /dev/null
++++ b/av1/encoder/frame_motion.c
+@@ -0,0 +1,268 @@
++/*
++ * Copyright (c) 2026, Alliance for Open Media. All rights reserved.
++ *
++ * This source code is subject to the terms of the BSD 2 Clause License and
++ * the Alliance for Open Media Patent License 1.0. If the BSD 2 Clause License
++ * was not distributed with this source code in the LICENSE file, you can
++ * obtain it at www.aomedia.org/license/software. If the Alliance for Open
++ * Media Patent License 1.0 was not distributed with this source code in the
++ * PATENTS file, you can obtain it at www.aomedia.org/license/patent.
++ */
++
++#include <limits.h>
++#include <stdbool.h>
++#include <stdint.h>
++
++#include "config/aom_dsp_rtcd.h"
++
++#include "av1/encoder/encoder.h"
++#include "av1/encoder/frame_motion.h"
++#include "av1/encoder/mcomp.h"
++
++#define FM_BLOCK 64
++#define FM_BLOCK_PELS (FM_BLOCK * FM_BLOCK)
++// Changed blocks that vote for a vector, and the most of them that pay for a
++// search.
++#define FM_SAMPLES 32
++#define FM_MAX_SEARCHES 8
++// Searches per frame after FRAME_MOTION_MAX_MISSES misses.
++#define FM_IDLE_SEARCHES 4
++// Once this many blocks moved, the ones that still fail are mostly new content.
++// A vector of fewer blocks can come from a repeated pattern.
++#define FM_KNOWN_MOTION_BLOCKS 4
++#define FM_MAX_FAILED_SEARCHES 4
++// Blocks with a vector that make up shared motion.
++#define FM_MIN_MOVED_BLOCKS 2
++#define FM_SEARCH_RANGE 512
++
++typedef struct {
++  FULLPEL_MV mv;
++  int votes;
++} FrameMotionCandidate;
++
++static const uint8_t *luma_at(const YV12_BUFFER_CONFIG *buf, int x, int y) {
++  return buf->y_buffer + y * buf->y_stride + x;
++}
++
++// SAD of the source block at (x, y) against the last source at mv, UINT_MAX
++// outside the frame.
++static unsigned int block_sad(const AV1_COMP *cpi,
++                              const YV12_BUFFER_CONFIG *src,
++                              const YV12_BUFFER_CONFIG *last_src, int x, int y,
++                              FULLPEL_MV mv) {
++  const int ref_x = x + mv.col;
++  const int ref_y = y + mv.row;
++  if (ref_x < 0 || ref_x + FM_BLOCK > src->y_crop_width || ref_y < 0 ||
++      ref_y + FM_BLOCK > src->y_crop_height)
++    return UINT_MAX;
++  return cpi->ppi->fn_ptr[BLOCK_64X64].sdf(luma_at(src, x, y), src->y_stride,
++                                           luma_at(last_src, ref_x, ref_y),
++                                           last_src->y_stride);
++}
++
++// A moved window can differ by a level or two after a redraw. Smooth video
++// matches its neighborhood too, so mv has to be clearly better than no motion.
++static bool block_moved_by(const AV1_COMP *cpi, const YV12_BUFFER_CONFIG *src,
++                           const YV12_BUFFER_CONFIG *last_src, int x, int y,
++                           FULLPEL_MV mv) {
++  const unsigned int sad = block_sad(cpi, src, last_src, x, y, mv);
++  return sad <= FM_BLOCK_PELS &&
++         2 * sad <= block_sad(cpi, src, last_src, x, y, kZeroFullMv);
++}
++
++static void sum_pairs(int16_t *sums, int size) {
++  for (int i = 0; i < size / 2; ++i) sums[i] = sums[2 * i] + sums[2 * i + 1];
++}
++
++// Offset of the block in ref along the rows or the columns, from -before to
++// after. Matches the sums of pairs of lines, so it can be off by one.
++static int match_lines(const uint8_t *src, int src_stride, const uint8_t *ref,
++                       int ref_stride, int before, int after, bool rows) {
++  // Two sums add up to less than 512.
++  const int norm = 6;
++  const int ref_size = before + FM_BLOCK + after;
++  int16_t src_sums[FM_BLOCK];
++  int16_t ref_sums[FM_BLOCK + 2 * FM_SEARCH_RANGE];
++  if (rows) {
++    aom_int_pro_col(src_sums, src, src_stride, FM_BLOCK, FM_BLOCK, norm);
++    aom_int_pro_col(ref_sums, ref - before * ref_stride, ref_stride, FM_BLOCK,
++                    ref_size, norm);
++  } else {
++    aom_int_pro_row(src_sums, src, src_stride, FM_BLOCK, FM_BLOCK, norm);
++    aom_int_pro_row(ref_sums, ref - before, ref_stride, ref_size, FM_BLOCK,
++                    norm);
++  }
++  sum_pairs(src_sums, FM_BLOCK);
++  sum_pairs(ref_sums, ref_size);
++  int var;
++  const int offset =
++      av1_vector_match(ref_sums, src_sums, /*bwl=*/3, /*search_size_top=*/0,
++                       (before + after) / 2, /*full_search=*/1, &var);
++  return 2 * offset - before;
++}
++
++// Finds the offset along one axis first, then the other offset there.
++static FULLPEL_MV search_block(const AV1_COMP *cpi,
++                               const YV12_BUFFER_CONFIG *src,
++                               const YV12_BUFFER_CONFIG *last_src, int x, int y,
++                               bool rows_first) {
++  // The projections need multiples of 4 rows and 16 columns.
++  const int top = AOMMIN(FM_SEARCH_RANGE, y) & ~3;
++  const int bottom =
++      AOMMIN(FM_SEARCH_RANGE, src->y_crop_height - FM_BLOCK - y) & ~3;
++  const int left = AOMMIN(FM_SEARCH_RANGE, x) & ~15;
++  const int right =
++      AOMMIN(FM_SEARCH_RANGE, src->y_crop_width - FM_BLOCK - x) & ~15;
++  const uint8_t *const buf = luma_at(src, x, y);
++  int row = 0;
++  int col = 0;
++  for (int i = 0; i < 2; ++i) {
++    const uint8_t *const ref = luma_at(last_src, x + col, y + row);
++    if (rows_first == (i == 0)) {
++      row = match_lines(buf, src->y_stride, ref, last_src->y_stride, top,
++                        bottom, /*rows=*/true);
++    } else {
++      col = match_lines(buf, src->y_stride, ref, last_src->y_stride, left,
++                        right, /*rows=*/false);
++    }
++  }
++
++  FULLPEL_MV best_mv = kZeroFullMv;
++  unsigned int best_sad = UINT_MAX;
++  for (int r = row - 1; r <= row + 1; ++r) {
++    for (int c = col - 1; c <= col + 1; ++c) {
++      const FULLPEL_MV mv = { (int16_t)r, (int16_t)c };
++      const unsigned int sad = block_sad(cpi, src, last_src, x, y, mv);
++      if (sad < best_sad) {
++        best_sad = sad;
++        best_mv = mv;
++      }
++    }
++  }
++  return best_mv;
++}
++
++// Ignores blocks that changed too little to show motion, like a blinking
++// cursor.
++static bool is_changed_block(const AV1_COMP *cpi, const YV12_BUFFER_CONFIG *src,
++                             const YV12_BUFFER_CONFIG *last_src, int row,
++                             int col) {
++  const AV1_COMMON *const cm = &cpi->common;
++  const int sb_cols = (cm->mi_params.mi_cols + 15) >> 4;
++  // The SADs of the scene detection follow the coded size, and spatial layers
++  // have none.
++  const bool has_sads = cpi->src_sad_blk_64x64 != NULL &&
++                        src->y_crop_width == cm->width &&
++                        src->y_crop_height == cm->height;
++  const uint64_t sad = has_sads ? cpi->src_sad_blk_64x64[row * sb_cols + col]
++                                : block_sad(cpi, src, last_src, col * FM_BLOCK,
++                                            row * FM_BLOCK, kZeroFullMv);
++  return sad > FM_BLOCK_PELS / 2;
++}
++
++// Picks FM_SAMPLES changed blocks spread over the frame and stores their
++// raster index. Returns false when the frame has fewer.
++static bool sample_changed_blocks(const AV1_COMP *cpi,
++                                  const YV12_BUFFER_CONFIG *src,
++                                  const YV12_BUFFER_CONFIG *last_src,
++                                  int *samples) {
++  // The scene detection can leave out the last row.
++  const int rows = (src->y_crop_height - 1) / FM_BLOCK;
++  const int cols = src->y_crop_width / FM_BLOCK;
++  int num_changed = 0;
++  for (int i = 0; i < rows * cols; ++i) {
++    num_changed += is_changed_block(cpi, src, last_src, i / cols, i % cols);
++  }
++  if (num_changed < FM_SAMPLES) return false;
++
++  int num_samples = 0;
++  int num_seen = 0;
++  for (int i = 0; num_samples < FM_SAMPLES; ++i) {
++    if (!is_changed_block(cpi, src, last_src, i / cols, i % cols)) continue;
++    if (num_seen++ == num_samples * num_changed / FM_SAMPLES) {
++      samples[num_samples++] = i;
++    }
++  }
++  return true;
++}
++
++static bool is_flat_block(const AV1_COMP *cpi, const YV12_BUFFER_CONFIG *src,
++                          int x, int y) {
++  static const uint8_t kZeros[FM_BLOCK] = { 0 };
++  unsigned int sse;
++  return cpi->ppi->fn_ptr[BLOCK_64X64].vf(luma_at(src, x, y), src->y_stride,
++                                          kZeros, 0, &sse) < 2 * FM_BLOCK_PELS;
++}
++
++void av1_detect_frame_motion(AV1_COMP *cpi, const YV12_BUFFER_CONFIG *src,
++                             const YV12_BUFFER_CONFIG *last_src) {
++  FrameMotionInfo *const info = &cpi->frame_motion;
++  info->num_mvs = 0;
++  int samples[FM_SAMPLES];
++  if (!sample_changed_blocks(cpi, src, last_src, samples)) return;
++
++  // A block votes for the first vector that fits. Only blocks without one are
++  // searched.
++  const int cols = src->y_crop_width / FM_BLOCK;
++  const int max_searches = info->num_misses == FRAME_MOTION_MAX_MISSES
++                               ? FM_IDLE_SEARCHES
++                               : FM_MAX_SEARCHES;
++  FrameMotionCandidate cands[FM_MAX_SEARCHES];
++  int num_cands = 0;
++  int num_searches = 0;
++  int num_moved = 0;
++  // Each frame starts at other blocks.
++  const int start = cpi->rc.frames_since_key % FM_SAMPLES * FM_IDLE_SEARCHES;
++  for (int i = 0; i < FM_SAMPLES; ++i) {
++    // The step spreads the searches over the whole frame.
++    const int sample = samples[(start + i) * 11 % FM_SAMPLES];
++    const int x = sample % cols * FM_BLOCK;
++    const int y = sample / cols * FM_BLOCK;
++    int j = 0;
++    while (j < num_cands &&
++           !block_moved_by(cpi, src, last_src, x, y, cands[j].mv)) {
++      ++j;
++    }
++    if (j < num_cands) {
++      ++cands[j].votes;
++      ++num_moved;
++      continue;
++    }
++    const int num_failed = num_searches - num_cands;
++    if (num_searches == max_searches ||
++        (num_moved >= FM_KNOWN_MOTION_BLOCKS &&
++         num_failed >= FM_MAX_FAILED_SEARCHES) ||
++        is_flat_block(cpi, src, x, y)) {
++      continue;
++    }
++    ++num_searches;
++    FULLPEL_MV mv = search_block(cpi, src, last_src, x, y, /*rows_first=*/true);
++    bool found = block_moved_by(cpi, src, last_src, x, y, mv);
++    if (!found) {
++      // A far move along one axis leaves nothing to match on the other one.
++      mv = search_block(cpi, src, last_src, x, y, /*rows_first=*/false);
++      found = block_moved_by(cpi, src, last_src, x, y, mv);
++    }
++    if (found) {
++      cands[num_cands].mv = mv;
++      cands[num_cands++].votes = 1;
++      ++num_moved;
++    }
++  }
++
++  while (info->num_mvs < FRAME_MOTION_MAX_MVS) {
++    FrameMotionCandidate *best = NULL;
++    for (int i = 0; i < num_cands; ++i) {
++      if (best == NULL || cands[i].votes > best->votes) best = &cands[i];
++    }
++    if (best == NULL || best->votes == 0) break;
++    info->mvs[info->num_mvs++] = best->mv;
++    best->votes = 0;
++  }
++  // Only the base temporal layer decides on the high motion mode.
++  if (cpi->svc.temporal_layer_id > 0) return;
++  info->num_misses =
++      num_moved >= FM_MIN_MOVED_BLOCKS
++          ? 0
++          : AOMMIN(info->num_misses + 1, FRAME_MOTION_MAX_MISSES);
++}
+diff --git a/av1/encoder/frame_motion.h b/av1/encoder/frame_motion.h
+new file mode 100644
+index 0000000000..3a50c940c1
+--- /dev/null
++++ b/av1/encoder/frame_motion.h
+@@ -0,0 +1,61 @@
++/*
++ * Copyright (c) 2026, Alliance for Open Media. All rights reserved.
++ *
++ * This source code is subject to the terms of the BSD 2 Clause License and
++ * the Alliance for Open Media Patent License 1.0. If the BSD 2 Clause License
++ * was not distributed with this source code in the LICENSE file, you can
++ * obtain it at www.aomedia.org/license/software. If the Alliance for Open
++ * Media Patent License 1.0 was not distributed with this source code in the
++ * PATENTS file, you can obtain it at www.aomedia.org/license/patent.
++ */
++
++#ifndef AOM_AV1_ENCODER_FRAME_MOTION_H_
++#define AOM_AV1_ENCODER_FRAME_MOTION_H_
++
++#include "av1/common/mv.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define FRAME_MOTION_MAX_MVS 3
++#define FRAME_MOTION_MAX_MISSES 4
++
++/*!\brief Whole pixel motion that many changed blocks of a frame share, such
++ * as a scroll or a moved window.
++ */
++typedef struct {
++  /*!
++   * Number of vectors in mvs, 0 when nothing was found.
++   */
++  int num_mvs;
++  /*!
++   * Vectors from the current source into the last source, the one that
++   * matches the most blocks first.
++   */
++  FULLPEL_MV mvs[FRAME_MOTION_MAX_MVS];
++  /*!
++   * Searched frames of the base temporal layer in a row without shared motion,
++   * up to FRAME_MOTION_MAX_MISSES.
++   */
++  int num_misses;
++} FrameMotionInfo;
++
++struct AV1_COMP;
++struct yv12_buffer_config;
++
++/*!\brief Finds whole pixel vectors shared by the changed blocks of src and
++ * stores them in cpi->frame_motion.
++ *
++ * Runs after the scene detection of the same frame. Both frames must have the
++ * same size and 8 bit buffers.
++ */
++void av1_detect_frame_motion(struct AV1_COMP *cpi,
++                             const struct yv12_buffer_config *src,
++                             const struct yv12_buffer_config *last_src);
++
++#ifdef __cplusplus
++}  // extern "C"
++#endif
++
++#endif  // AOM_AV1_ENCODER_FRAME_MOTION_H_
+diff --git a/av1/encoder/ratectrl.c b/av1/encoder/ratectrl.c
+index 96ec9d9f65..e82a595808 100644
+--- a/av1/encoder/ratectrl.c
++++ b/av1/encoder/ratectrl.c
+@@ -32,6 +32,7 @@
+ #include "av1/encoder/encodemv.h"
+ #include "av1/encoder/encoder_utils.h"
+ #include "av1/encoder/encode_strategy.h"
++#include "av1/encoder/frame_motion.h"
+ #include "av1/encoder/gop_structure.h"
+ #include "av1/encoder/mcomp.h"
+ #include "av1/encoder/random.h"
+@@ -3242,79 +3243,6 @@ static int set_block_is_active(unsigned char *const active_map_4x4, int mi_cols,
+   return 0;
+ }
+ 
+-// Returns the best sad for column or row motion of the superblock.
+-static unsigned int estimate_scroll_motion(
+-    const AV1_COMP *cpi, uint8_t *src_buf, uint8_t *last_src_buf,
+-    int src_stride, int ref_stride, BLOCK_SIZE bsize, int pos_col, int pos_row,
+-    int *best_intmv_col, int *best_intmv_row, int sw_col, int sw_row) {
+-  const AV1_COMMON *const cm = &cpi->common;
+-  // Assert that the aom_internal_error() call does a long jump.
+-  assert(cm->error->setjmp);
+-  const int bw = block_size_wide[bsize];
+-  const int bh = block_size_high[bsize];
+-  const int full_search = 1;
+-  // Keep border a multiple of 16.
+-  const int border = (cpi->oxcf.border_in_pixels >> 4) << 4;
+-  int search_size_width = sw_col;
+-  int search_size_height = sw_row;
+-  // Adjust based on boundary.
+-  if ((pos_col - search_size_width < -border) ||
+-      (pos_col + search_size_width > cm->width + border))
+-    search_size_width = border;
+-  if ((pos_row - search_size_height < -border) ||
+-      (pos_row + search_size_height > cm->height + border))
+-    search_size_height = border;
+-  const uint8_t *ref_buf;
+-  const int row_norm_factor = mi_size_high_log2[bsize] + 1;
+-  const int col_norm_factor = 3 + (bw >> 5);
+-  const int ref_buf_width = (search_size_width << 1) + bw;
+-  const int ref_buf_height = (search_size_height << 1) + bh;
+-  int16_t *hbuf = (int16_t *)aom_malloc(ref_buf_width * sizeof(*hbuf));
+-  int16_t *vbuf = (int16_t *)aom_malloc(ref_buf_height * sizeof(*vbuf));
+-  int16_t *src_hbuf = (int16_t *)aom_malloc(bw * sizeof(*src_hbuf));
+-  int16_t *src_vbuf = (int16_t *)aom_malloc(bh * sizeof(*src_vbuf));
+-  if (!hbuf || !vbuf || !src_hbuf || !src_vbuf) {
+-    aom_free(hbuf);
+-    aom_free(vbuf);
+-    aom_free(src_hbuf);
+-    aom_free(src_vbuf);
+-    aom_internal_error(cm->error, AOM_CODEC_MEM_ERROR,
+-                       "Failed to allocate hbuf, vbuf, src_hbuf, or src_vbuf");
+-  }
+-  // Set up prediction 1-D reference set for rows.
+-  ref_buf = last_src_buf - search_size_width;
+-  aom_int_pro_row(hbuf, ref_buf, ref_stride, ref_buf_width, bh,
+-                  row_norm_factor);
+-  // Set up prediction 1-D reference set for cols
+-  ref_buf = last_src_buf - search_size_height * ref_stride;
+-  aom_int_pro_col(vbuf, ref_buf, ref_stride, bw, ref_buf_height,
+-                  col_norm_factor);
+-  // Set up src 1-D reference set
+-  aom_int_pro_row(src_hbuf, src_buf, src_stride, bw, bh, row_norm_factor);
+-  aom_int_pro_col(src_vbuf, src_buf, src_stride, bw, bh, col_norm_factor);
+-  unsigned int best_sad;
+-  int best_sad_col, best_sad_row;
+-  // Find the best match per 1-D search
+-  *best_intmv_col = av1_vector_match(hbuf, src_hbuf, mi_size_wide_log2[bsize],
+-                                     search_size_width, search_size_width,
+-                                     full_search, &best_sad_col);
+-  *best_intmv_row = av1_vector_match(vbuf, src_vbuf, mi_size_high_log2[bsize],
+-                                     search_size_height, search_size_height,
+-                                     full_search, &best_sad_row);
+-  if (best_sad_col < best_sad_row) {
+-    *best_intmv_row = 0;
+-    best_sad = best_sad_col;
+-  } else {
+-    *best_intmv_col = 0;
+-    best_sad = best_sad_row;
+-  }
+-  aom_free(hbuf);
+-  aom_free(vbuf);
+-  aom_free(src_hbuf);
+-  aom_free(src_vbuf);
+-  return best_sad;
+-}
+-
+ void av1_rc_scene_detection_onepass_rt(AV1_COMP *cpi,
+                                        const EncodeFrameInput *frame_input) {
+   AV1_COMMON *const cm = &cpi->common;
+@@ -3512,59 +3440,13 @@ void av1_rc_scene_detection_onepass_rt(AV1_COMP *cpi,
+         rc->avg_frame_low_motion < 60 && unscaled_src->y_width >= 1280 &&
+         unscaled_src->y_height >= 720) {
+       cpi->rc.high_motion_content_screen_rtc = 1;
+-      // Compute fast coarse/global motion for 128x128 superblock centered
+-      // at middle of frame, and one to the upper left and one to lower right.
+-      // to determine if motion is scroll. Only test 3 points (pts) for now.
++      // Scrolls and window moves are coded better with the normal settings.
+       // TODO(marpan): Only allow for low bitdepth frame buffers for now.
+       if (!cm->seq_params->use_highbitdepth) {
+-        int sw_row = (cpi->rc.frame_source_sad > 20000) ? 512 : 192;
+-        int sw_col = (cpi->rc.frame_source_sad > 20000) ? 512 : 160;
+-        if (cm->width * cm->height >= 3840 * 2160 &&
+-            cpi->svc.number_temporal_layers > 1) {
+-          sw_row = sw_row << 1;
+-          sw_col = sw_col << 1;
+-        }
+-        const int num_pts =
+-            unscaled_src->y_width * unscaled_src->y_height >= 1920 * 1080 ? 3
+-                                                                          : 1;
+-        for (int pts = 0; pts < num_pts; pts++) {
+-          // fac and shift are used to move the center block for the other
+-          // two points (pts).
+-          int fac = 1;
+-          int shift = 1;
+-          if (pts == 1) {
+-            fac = 1;
+-            shift = 2;
+-          } else if (pts == 2) {
+-            fac = 3;
+-            shift = 2;
+-          }
+-          int pos_col = (fac * unscaled_src->y_width >> shift) - 64;
+-          int pos_row = (fac * unscaled_src->y_height >> shift) - 64;
+-          pos_col = AOMMAX(sw_col,
+-                           AOMMIN(unscaled_src->y_width - sw_col - 1, pos_col));
+-          pos_row = AOMMAX(
+-              sw_row, AOMMIN(unscaled_src->y_height - sw_row - 1, pos_row));
+-          if (pos_col >= 0 && pos_col < unscaled_src->y_width - 64 &&
+-              pos_row >= 0 && pos_row < unscaled_src->y_height - 64) {
+-            src_y = unscaled_src->y_buffer + pos_row * src_ystride + pos_col;
+-            last_src_y = unscaled_last_src->y_buffer +
+-                         pos_row * last_src_ystride + pos_col;
+-            int best_intmv_col = 0;
+-            int best_intmv_row = 0;
+-            unsigned int y_sad = estimate_scroll_motion(
+-                cpi, src_y, last_src_y, src_ystride, last_src_ystride,
+-                BLOCK_128X128, pos_col, pos_row, &best_intmv_col,
+-                &best_intmv_row, sw_col, sw_row);
+-            unsigned int sad_thresh =
+-                (abs(best_intmv_col) > 150 || abs(best_intmv_row) > 150) ? 300
+-                                                                         : 150;
+-            if (y_sad < sad_thresh &&
+-                (abs(best_intmv_col) > 16 || abs(best_intmv_row) > 16)) {
+-              cpi->rc.high_motion_content_screen_rtc = 0;
+-              break;
+-            }
+-          }
++        av1_detect_frame_motion(cpi, unscaled_src, unscaled_last_src);
++        // The detector misses single frames of a fast move.
++        if (cpi->frame_motion.num_misses < FRAME_MOTION_MAX_MISSES) {
++          cpi->rc.high_motion_content_screen_rtc = 0;
+         }
+       }
+     }
