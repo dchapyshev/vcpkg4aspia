@@ -14,6 +14,7 @@ vcpkg_from_git(
         aspia_rtc_moved_blocks.patch # https://aomedia-review.googlesource.com/c/aom/+/225542
         aspia_rtc_ref_frame_costs.patch # https://aomedia-review.googlesource.com/c/aom/+/226061
         aspia_rtc_text_motion.patch # This patch is ours and is not in review. It corrects aspia_rtc_frame_motion.patch.
+        aspia_rtc_lookahead_copy.patch # https://aomedia-review.googlesource.com/c/aom/+/225521
         # ASPIA END
 )
 

@@ -1,0 +1,499 @@
+diff --git a/aom/aomcx.h b/aom/aomcx.h
+index b7e0886..e92da8c 100644
+--- a/aom/aomcx.h
++++ b/aom/aomcx.h
+@@ -187,6 +187,10 @@
+ 
+   /*!\brief Codec control function to pass an Active map to encoder,
+    * aom_active_map_t* parameter.
++   *
++   * \note The encoder can skip reading the source pixels of inactive blocks
++   * when the map is set for the frame. Those pixels must then equal the
++   * previous frame, or the encoder may keep the old ones.
+    */
+   AOME_SET_ACTIVEMAP = 9,
+ 
+diff --git a/av1/av1_cx_iface.c b/av1/av1_cx_iface.c
+index 4f7be53..7c9abd1 100644
+--- a/av1/av1_cx_iface.c
++++ b/av1/av1_cx_iface.c
+@@ -3345,6 +3345,8 @@
+   AV1_COMP *cpi_lap = ppi->cpi_lap;
+   if (ppi->cpi == NULL) return AOM_CODEC_INVALID_PARAM;
+ 
++  if (img != NULL) ++ppi->cpi->active_map.num_unstored_images;
++
+   ppi->cpi->last_coded_width = ppi->cpi->oxcf.frm_dim_cfg.width;
+   ppi->cpi->last_coded_height = ppi->cpi->oxcf.frm_dim_cfg.height;
+ 
+diff --git a/av1/encoder/encode_strategy.c b/av1/encoder/encode_strategy.c
+index b4f7e96..6dc1c4f 100644
+--- a/av1/encoder/encode_strategy.c
++++ b/av1/encoder/encode_strategy.c
+@@ -1766,6 +1766,10 @@
+     av1_set_screen_content_options(cpi, features);
+   }
+ 
++  // The lookahead can't reuse the source if the encode fails or filters it.
++  const int stored_frame = source->stored_frame;
++  source->stored_frame = 0;
++
+ #if CONFIG_REALTIME_ONLY
+   if (av1_encode(cpi, dest, dest_size, &frame_input, &frame_params,
+                  &frame_size) != AOM_CODEC_OK) {
+@@ -1784,6 +1788,8 @@
+   }
+ #endif  // CONFIG_REALTIME_ONLY
+ 
++  if (!source_may_be_filtered(cpi)) source->stored_frame = stored_frame;
++
+   // This is used in rtc temporal filter case. Use true source in the PSNR
+   // calculation.
+   if (is_psnr_calc_enabled(cpi) && cpi->sf.rt_sf.use_rtc_tf) {
+diff --git a/av1/encoder/encoder.c b/av1/encoder/encoder.c
+index d287ef8..3d75bc0 100644
+--- a/av1/encoder/encoder.c
++++ b/av1/encoder/encoder.c
+@@ -266,12 +266,15 @@
+       }
+       cpi->active_map.enabled = 1;
+       cpi->active_map.update = 1;
++      cpi->active_map.set_for_next_frame = true;
+       cpi->active_map.mi_rows = mi_rows;
+       cpi->active_map.mi_cols = mi_cols;
+       assert(num_samples);
+       // Round a share under 1% up, since 0 turns the map off.
+       cpi->rc.percent_blocks_inactive = AOMMAX(
+           (num_blocks_inactive * 100) / num_samples, num_blocks_inactive > 0);
++    } else {
++      cpi->active_map.set_for_next_frame = false;
+     }
+     return 0;
+   }
+@@ -5071,6 +5074,24 @@
+ }
+ #endif
+ 
++// Returns whether the blocks outside the active map match the last frame in the
++// lookahead.
++static bool inactive_blocks_match_last_frame(
++    const AV1_COMP *cpi, const YV12_BUFFER_CONFIG *sd,
++    aom_enc_frame_flags_t frame_flags) {
++  const ActiveMap *const active_map = &cpi->active_map;
++  const CommonModeInfoParams *const mi_params = &cpi->common.mi_params;
++  const unsigned int key_flag =
++      (frame_flags & AOM_EFLAG_FORCE_KF) ? FRAMEFLAGS_KEY : 0;
++  return active_map->enabled && active_map->set_for_next_frame &&
++         active_map->num_unstored_images <= 1 && is_one_pass_rt_params(cpi) &&
++         cpi->ppi->number_spatial_layers == 1 && !source_may_be_filtered(cpi) &&
++         // Key frames code the whole frame.
++         !av1_is_one_pass_rt_key_frame(cpi, key_flag) &&
++         ((sd->y_crop_width + 15) >> 4) == mi_params->mb_cols &&
++         ((sd->y_crop_height + 15) >> 4) == mi_params->mb_rows;
++}
++
+ int av1_receive_raw_frame(AV1_COMP *cpi, aom_enc_frame_flags_t frame_flags,
+                           const YV12_BUFFER_CONFIG *sd, int64_t time_stamp,
+                           int64_t end_time) {
+@@ -5158,10 +5179,18 @@
+   }
+ #endif  //  CONFIG_DENOISE
+ 
++  const ActiveMap *const active_map =
++      inactive_blocks_match_last_frame(cpi, sd, frame_flags) ? &cpi->active_map
++                                                             : NULL;
++  cpi->active_map.set_for_next_frame = false;
++
+   if (av1_lookahead_push(cpi->ppi->lookahead, sd, time_stamp, end_time,
+-                         use_highbitdepth, cpi->alloc_pyramid, frame_flags)) {
++                         use_highbitdepth, cpi->alloc_pyramid, frame_flags,
++                         active_map)) {
+     aom_set_error(cm->error, AOM_CODEC_ERROR, "av1_lookahead_push() failed");
+     res = -1;
++  } else {
++    cpi->active_map.num_unstored_images = 0;
+   }
+ #if CONFIG_INTERNAL_STATS
+   aom_usec_timer_mark(&timer);
+diff --git a/av1/encoder/encoder.h b/av1/encoder/encoder.h
+index 79b002f..54c93cb 100644
+--- a/av1/encoder/encoder.h
++++ b/av1/encoder/encoder.h
+@@ -1879,6 +1879,10 @@
+   int mi_rows;
+   int mi_cols;
+   unsigned char *map;
++  // Whether the app set the map for the next source frame.
++  bool set_for_next_frame;
++  // Images passed to the encoder since the lookahead last stored one.
++  int num_unstored_images;
+ } ActiveMap;
+ 
+ /*!\endcond */
+@@ -4281,6 +4285,23 @@
+          (cpi->oxcf.mode == REALTIME || cpi->svc.number_spatial_layers > 1);
+ }
+ 
++// Returns whether the encoder may change the pixels of its source in place.
++static inline bool source_may_be_filtered(const AV1_COMP *cpi) {
++#if CONFIG_DENOISE
++  if (cpi->oxcf.noise_level > 0) return true;
++#endif
++#if CONFIG_AV1_TEMPORAL_DENOISING
++  if (cpi->oxcf.noise_sensitivity > 0) return true;
++#endif
++#if CONFIG_TUNE_VMAF
++  if (cpi->oxcf.tune_cfg.tuning == AOM_TUNE_VMAF_MAX_GAIN ||
++      cpi->oxcf.tune_cfg.tuning == AOM_TUNE_VMAF_NEG_MAX_GAIN) {
++    return true;
++  }
++#endif
++  return cpi->sf.rt_sf.use_rtc_tf != 0;
++}
++
+ // Use default/internal reference structure for single-layer RTC.
+ static inline int use_rtc_reference_structure_one_layer(const AV1_COMP *cpi) {
+   return is_one_pass_rt_params(cpi) && cpi->ppi->number_spatial_layers == 1 &&
+diff --git a/av1/encoder/extend.c b/av1/encoder/extend.c
+index 6e77bcb..5cc468f 100644
+--- a/av1/encoder/extend.c
++++ b/av1/encoder/extend.c
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <assert.h>
++#include <stdbool.h>
+ 
+ #include "aom_dsp/aom_dsp_common.h"
+ #include "aom_mem/aom_mem.h"
+@@ -161,3 +162,49 @@
+                           chroma_step);
+   }
+ }
++
++void av1_copy_and_extend_frame_rect(const YV12_BUFFER_CONFIG *src,
++                                    YV12_BUFFER_CONFIG *dst, int x0, int y0,
++                                    int x1, int y1) {
++  const int width = src->y_crop_width;
++  const int height = src->y_crop_height;
++  // Extend only the sides where the rectangle touches the edge of the frame.
++  const int extend_top = y0 == 0 ? dst->border : 0;
++  const int extend_left = x0 == 0 ? dst->border : 0;
++  const int extend_bottom =
++      y1 == height
++          ? AOMMAX(height + dst->border, ALIGN_POWER_OF_TWO(height, 6)) - height
++          : 0;
++  const int extend_right =
++      x1 == width
++          ? AOMMAX(width + dst->border, ALIGN_POWER_OF_TWO(width, 6)) - width
++          : 0;
++  const bool is_hbd = (src->flags & YV12_FLAG_HIGHBITDEPTH) != 0;
++  const bool is_nv12 = !is_hbd && !src->v_buffer;
++
++  for (int plane = 0; plane < (src->monochrome ? 1 : 3); ++plane) {
++    const int is_uv = plane > 0;
++    const int ss_x = is_uv ? src->subsampling_x : 0;
++    const int ss_y = is_uv ? src->subsampling_y : 0;
++    const int step = is_uv && is_nv12 ? 2 : 1;
++    const int src_stride = src->strides[is_uv];
++    const int dst_stride = dst->strides[is_uv];
++    const int x = x0 >> ss_x;
++    const int y = y0 >> ss_y;
++    const int w = ((x1 + ss_x) >> ss_x) - x;
++    const int h = ((y1 + ss_y) >> ss_y) - y;
++    const uint8_t *src_buf =
++        plane == 2 && is_nv12 ? src->u_buffer + 1 : src->buffers[plane];
++    src_buf += y * src_stride + x * step;
++    uint8_t *dst_buf = dst->buffers[plane] + y * dst_stride + x;
++    if (is_hbd) {
++      highbd_copy_and_extend_plane(src_buf, src_stride, dst_buf, dst_stride, w,
++                                   h, extend_top >> ss_y, extend_left >> ss_x,
++                                   extend_bottom >> ss_y, extend_right >> ss_x);
++    } else {
++      copy_and_extend_plane(src_buf, src_stride, dst_buf, dst_stride, w, h,
++                            extend_top >> ss_y, extend_left >> ss_x,
++                            extend_bottom >> ss_y, extend_right >> ss_x, step);
++    }
++  }
++}
+diff --git a/av1/encoder/extend.h b/av1/encoder/extend.h
+index a911198..548901f 100644
+--- a/av1/encoder/extend.h
++++ b/av1/encoder/extend.h
+@@ -22,6 +22,13 @@
+ void av1_copy_and_extend_frame(const YV12_BUFFER_CONFIG *src,
+                                YV12_BUFFER_CONFIG *dst);
+ 
++// Copies the luma rectangle from (x0, y0) up to (x1, y1), the chroma pixels
++// that cover it, and the border pixels next to it when it touches an edge of
++// the frame. The rest of dst keeps its pixels.
++void av1_copy_and_extend_frame_rect(const YV12_BUFFER_CONFIG *src,
++                                    YV12_BUFFER_CONFIG *dst, int x0, int y0,
++                                    int x1, int y1);
++
+ #ifdef __cplusplus
+ }  // extern "C"
+ #endif
+diff --git a/av1/encoder/lookahead.c b/av1/encoder/lookahead.c
+index 7dcabf9..f62ea95 100644
+--- a/av1/encoder/lookahead.c
++++ b/av1/encoder/lookahead.c
+@@ -9,13 +9,16 @@
+  * PATENTS file, you can obtain it at www.aomedia.org/license/patent.
+  */
+ #include <assert.h>
++#include <stdbool.h>
+ #include <stdlib.h>
+ 
+ #include "config/aom_config.h"
+ 
++#include "aom/aom_encoder.h"
+ #include "aom_scale/yv12config.h"
+ #include "av1/common/common.h"
+ #include "av1/encoder/encoder.h"
++#include "av1/encoder/encoder_utils.h"
+ #include "av1/encoder/extend.h"
+ #include "av1/encoder/lookahead.h"
+ 
+@@ -38,6 +41,7 @@
+       for (i = 0; i < ctx->max_sz; i++) aom_free_frame_buffer(&ctx->buf[i].img);
+       free(ctx->buf);
+     }
++    free(ctx->block_change_frame);
+     free(ctx);
+   }
+ }
+@@ -96,9 +100,76 @@
+   return ctx->read_ctxs[ENCODE_STAGE].sz >= ctx->read_ctxs[ENCODE_STAGE].pop_sz;
+ }
+ 
++// Records which 16x16 blocks of src, the frame with the given number, may have
++// changed since the frame before it.
++static void track_changes(struct lookahead_ctx *ctx,
++                          const YV12_BUFFER_CONFIG *src,
++                          const struct ActiveMap *active_map, int frame) {
++  const bool new_format = src->y_crop_width != ctx->last_width ||
++                          src->y_crop_height != ctx->last_height ||
++                          src->monochrome != ctx->last_monochrome;
++  ctx->last_width = src->y_crop_width;
++  ctx->last_height = src->y_crop_height;
++  ctx->last_monochrome = src->monochrome;
++  if (!active_map || new_format) {
++    ctx->full_change_frame = frame;
++    return;
++  }
++
++  const int rows = (src->y_crop_height + 15) >> 4;
++  const int cols = (src->y_crop_width + 15) >> 4;
++  if (rows != ctx->block_rows || cols != ctx->block_cols) {
++    free(ctx->block_change_frame);
++    ctx->block_change_frame =
++        calloc((size_t)rows * cols, sizeof(*ctx->block_change_frame));
++    ctx->block_rows = ctx->block_change_frame ? rows : 0;
++    ctx->block_cols = ctx->block_change_frame ? cols : 0;
++    if (!ctx->block_change_frame) {
++      ctx->full_change_frame = frame;
++      return;
++    }
++  }
++  for (int row = 0; row < rows; ++row) {
++    // The map has one byte per 4x4 block.
++    const unsigned char *const map_row =
++        active_map->map + 4 * row * active_map->mi_cols;
++    for (int col = 0; col < cols; ++col) {
++      if (map_row[4 * col] == AM_SEGMENT_ID_ACTIVE) {
++        ctx->block_change_frame[row * cols + col] = frame;
++      }
++    }
++  }
++}
++
++// Copies the runs of 16x16 blocks that changed after the frame buf holds.
++static void copy_changed_blocks(const struct lookahead_ctx *ctx,
++                                const YV12_BUFFER_CONFIG *src,
++                                struct lookahead_entry *buf) {
++  for (int row = 0; row < ctx->block_rows; ++row) {
++    const int *const change_frame =
++        ctx->block_change_frame + row * ctx->block_cols;
++    const int y0 = row << 4;
++    const int y1 = AOMMIN(y0 + 16, src->y_crop_height);
++    int col = 0;
++    while (col < ctx->block_cols) {
++      if (change_frame[col] <= buf->stored_frame) {
++        ++col;
++        continue;
++      }
++      const int start = col;
++      while (col < ctx->block_cols && change_frame[col] > buf->stored_frame) {
++        ++col;
++      }
++      av1_copy_and_extend_frame_rect(src, &buf->img, start << 4, y0,
++                                     AOMMIN(col << 4, src->y_crop_width), y1);
++    }
++  }
++}
++
+ int av1_lookahead_push(struct lookahead_ctx *ctx, const YV12_BUFFER_CONFIG *src,
+                        int64_t ts_start, int64_t ts_end, int use_highbitdepth,
+-                       bool alloc_pyramid, aom_enc_frame_flags_t flags) {
++                       bool alloc_pyramid, aom_enc_frame_flags_t flags,
++                       const struct ActiveMap *active_map) {
+   int width = src->y_crop_width;
+   int height = src->y_crop_height;
+   int uv_width = src->uv_crop_width;
+@@ -124,13 +195,22 @@
+                    uv_height != buf->img.uv_crop_height;
+ 
+   if (new_dimensions) {
++    buf->stored_frame = 0;
+     if (aom_realloc_frame_buffer(&buf->img, width, height, subsampling_x,
+                                  subsampling_y, use_highbitdepth,
+                                  AOM_BORDER_IN_PIXELS, 0, NULL, NULL, NULL,
+                                  alloc_pyramid, 0))
+       return 1;
+   }
+-  av1_copy_and_extend_frame(src, &buf->img);
++  const int frame = ctx->push_frame_count + 1;
++  track_changes(ctx, src, active_map, frame);
++  if (buf->stored_frame == 0 || ctx->full_change_frame > buf->stored_frame) {
++    av1_copy_and_extend_frame(src, &buf->img);
++  } else {
++    copy_changed_blocks(ctx, src, buf);
++  }
++  // The app may drop a frozen frame, so the next frames can't build on it.
++  buf->stored_frame = (flags & AOM_EFLAG_FREEZE_INTERNAL_STATE) ? 0 : frame;
+ 
+   buf->ts_start = ts_start;
+   buf->ts_end = ts_end;
+diff --git a/av1/encoder/lookahead.h b/av1/encoder/lookahead.h
+index 31dcc84..6d7c1b7 100644
+--- a/av1/encoder/lookahead.h
++++ b/av1/encoder/lookahead.h
+@@ -29,12 +29,16 @@
+ #define MAX_LAP_BUFFERS 48
+ #define MAX_TOTAL_BUFFERS (MAX_LAG_BUFFERS + MAX_LAP_BUFFERS)
+ 
++struct ActiveMap;
++
+ struct lookahead_entry {
+   YV12_BUFFER_CONFIG img;
+   int64_t ts_start;
+   int64_t ts_end;
+   int display_idx;
+   aom_enc_frame_flags_t flags;
++  // Number of the frame whose pixels img holds, counted from 1, 0 if unknown.
++  int stored_frame;
+ };
+ 
+ // The max of past frames we want to keep in the queue.
+@@ -57,6 +61,16 @@
+   int push_frame_count; /* Number of frames that have been pushed in the queue*/
+   uint8_t
+       max_pre_frames; /* Maximum number of past frames allowed in the queue */
++  // Last frame that may have changed each 16x16 block.
++  int *block_change_frame;
++  int block_rows;
++  int block_cols;
++  // Last frame that may have changed any block.
++  int full_change_frame;
++  // Format of the last pushed frame.
++  int last_width;
++  int last_height;
++  int last_monochrome;
+ };
+ /*!\endcond */
+ 
+@@ -91,10 +105,14 @@
+  * \param[in] alloc_pyramid     Whether to allocate a downsampling pyramid
+  *                              for each frame buffer
+  * \param[in] flags             Flags set on this frame
++ * \param[in] active_map        Active map of src if its inactive blocks match
++ *                              the frame pushed before it, or NULL if any
++ *                              block may differ
+  */
+ int av1_lookahead_push(struct lookahead_ctx *ctx, const YV12_BUFFER_CONFIG *src,
+                        int64_t ts_start, int64_t ts_end, int use_highbitdepth,
+-                       bool alloc_pyramid, aom_enc_frame_flags_t flags);
++                       bool alloc_pyramid, aom_enc_frame_flags_t flags,
++                       const struct ActiveMap *active_map);
+ 
+ /**\brief Get the next source buffer to encode
+  *
+diff --git a/av1/encoder/ratectrl.c b/av1/encoder/ratectrl.c
+index f286c37..3d9e09d 100644
+--- a/av1/encoder/ratectrl.c
++++ b/av1/encoder/ratectrl.c
+@@ -3854,29 +3855,30 @@
+   return;
+ }
+ 
+-static inline int set_key_frame(AV1_COMP *cpi, unsigned int frame_flags) {
+-  RATE_CONTROL *const rc = &cpi->rc;
+-  AV1_COMMON *const cm = &cpi->common;
+-  SVC *const svc = &cpi->svc;
++bool av1_is_one_pass_rt_key_frame(const AV1_COMP *cpi,
++                                  unsigned int frame_flags) {
++  const RATE_CONTROL *const rc = &cpi->rc;
++  const AV1_COMMON *const cm = &cpi->common;
++  const SVC *const svc = &cpi->svc;
+ 
+   // Very first frame has to be key frame.
+-  if (cm->current_frame.frame_number == 0) return 1;
++  if (cm->current_frame.frame_number == 0) return true;
+   // Set key frame if forced by frame flags.
+-  if (frame_flags & FRAMEFLAGS_KEY) return 1;
++  if (frame_flags & FRAMEFLAGS_KEY) return true;
+   // Inter frame buffers are not allocated in allintra encoding mode.
+-  if (cpi->oxcf.kf_cfg.key_freq_max == 0) return 1;
++  if (cpi->oxcf.kf_cfg.key_freq_max == 0) return true;
+   if (!cpi->ppi->use_svc) {
+     // Non-SVC
+-    if (cpi->oxcf.kf_cfg.auto_key && rc->frames_to_key == 0) return 1;
++    if (cpi->oxcf.kf_cfg.auto_key && rc->frames_to_key == 0) return true;
+   } else {
+     // SVC
+     if (svc->spatial_layer_id == 0 &&
+         (cpi->oxcf.kf_cfg.auto_key &&
+          svc->current_superframe % cpi->oxcf.kf_cfg.key_freq_max == 0))
+-      return 1;
++      return true;
+   }
+ 
+-  return 0;
++  return false;
+ }
+ 
+ // Set to true if this frame is a recovery frame, for 1 layer RPS,
+@@ -3924,7 +3926,7 @@
+   }
+   cpi->ppi->rtc_ref.bias_recovery_frame = set_flag_rps_bias_recovery_frame(cpi);
+   // Set frame type.
+-  if (set_key_frame(cpi, frame_flags)) {
++  if (av1_is_one_pass_rt_key_frame(cpi, frame_flags)) {
+     *frame_type = KEY_FRAME;
+     p_rc->this_key_frame_forced =
+         cm->current_frame.frame_number != 0 && rc->frames_to_key == 0;
+diff --git a/av1/encoder/ratectrl.h b/av1/encoder/ratectrl.h
+index 3f75b03..a243cad 100644
+--- a/av1/encoder/ratectrl.h
++++ b/av1/encoder/ratectrl.h
+@@ -12,6 +12,8 @@
+ #ifndef AOM_AV1_ENCODER_RATECTRL_H_
+ #define AOM_AV1_ENCODER_RATECTRL_H_
+ 
++#include <stdbool.h>
++
+ #include "aom/aom_codec.h"
+ #include "aom/aom_integer.h"
+ 
+@@ -641,6 +643,10 @@
+ // encode_frame_to_data_rate() function.
+ struct EncodeFrameInput;
+ 
++// Returns whether one pass real time mode codes the next frame as a key frame.
++bool av1_is_one_pass_rt_key_frame(const struct AV1_COMP *cpi,
++                                  unsigned int frame_flags);
++
+ // Post encode update of the rate control parameters based
+ // on bytes used
+ void av1_rc_postencode_update(struct AV1_COMP *cpi, uint64_t bytes_used);
