@@ -1,0 +1,85 @@
+diff --git a/av1/encoder/var_based_part.c b/av1/encoder/var_based_part.c
+index 23061f8..544fc0a 100644
+--- a/av1/encoder/var_based_part.c
++++ b/av1/encoder/var_based_part.c
+@@ -30,6 +30,7 @@
+ 
+ #include "av1/encoder/encodeframe.h"
+ #include "av1/encoder/encodeframe_utils.h"
++#include "av1/encoder/frame_motion.h"
+ #include "av1/encoder/var_based_part.h"
+ #include "av1/encoder/reconinter_enc.h"
+ #include "av1/encoder/rdopt_utils.h"
+@@ -1582,6 +1583,54 @@ static inline void evaluate_neighbour_mvs(AV1_COMP *cpi, MACROBLOCK *x,
+   }
+ }
+ 
++// Sets the vector of the superblock from the vectors that the changed blocks
++// of the frame share. The projection search finds motion on one axis only,
++// thus this function ignores the other vectors. The condition is the same as
++// the condition for the result of the projection search.
++static bool use_frame_motion(const AV1_COMP *cpi, MACROBLOCK *x, int mi_row,
++                             int mi_col, unsigned int thresh_sad,
++                             unsigned int *y_sad, unsigned int *y_sad_zero) {
++  const AV1_COMMON *const cm = &cpi->common;
++  const FrameMotionInfo *const motion = &cpi->frame_motion;
++  MACROBLOCKD *const xd = &x->e_mbd;
++  MB_MODE_INFO *const mi = xd->mi[0];
++  if (motion->num_mvs == 0 || is_cur_buf_hbd(xd) ||
++      av1_get_scaled_ref_frame(cpi, mi->ref_frame[0]) != NULL)
++    return false;
++
++  const BLOCK_SIZE sb_size = cm->seq_params->sb_size;
++  const int bw = block_size_wide[sb_size];
++  const int bh = block_size_high[sb_size];
++  const struct buf_2d *const src = &x->plane[AOM_PLANE_Y].src;
++  const struct buf_2d *const pre = &xd->plane[AOM_PLANE_Y].pre[0];
++  unsigned int sad_zero = UINT_MAX;
++
++  for (int i = 0; i < motion->num_mvs; ++i) {
++    const FULLPEL_MV mv = motion->mvs[i];
++    if (mv.row != 0 && mv.col != 0) continue;
++
++    const int ref_x = (mi_col << 2) + mv.col;
++    const int ref_y = (mi_row << 2) + mv.row;
++    if (ref_x < 0 || ref_y < 0 || ref_x + bw > cm->width ||
++        ref_y + bh > cm->height)
++      continue;
++
++    if (sad_zero == UINT_MAX) {
++      sad_zero = cpi->ppi->fn_ptr[sb_size].sdf(src->buf, src->stride, pre->buf,
++                                               pre->stride);
++    }
++    const unsigned int sad = cpi->ppi->fn_ptr[sb_size].sdf(
++        src->buf, src->stride, get_buf_from_fullmv(pre, &mv), pre->stride);
++    if (sad < (sad_zero >> 1) && sad < thresh_sad) {
++      mi->mv[0].as_mv = get_mv_from_fullmv(&mv);
++      *y_sad = sad;
++      *y_sad_zero = sad_zero;
++      return true;
++    }
++  }
++  return false;
++}
++
+ static void do_int_pro_motion_estimation(AV1_COMP *cpi, MACROBLOCK *x,
+                                          unsigned int *y_sad, int mi_row,
+                                          int mi_col, int source_sad_nonrd) {
+@@ -1611,10 +1660,13 @@ static void do_int_pro_motion_estimation(AV1_COMP *cpi, MACROBLOCK *x,
+   const unsigned int thresh_sad =
+       (cm->seq_params->sb_size == BLOCK_128X128) ? 50000 : 20000;
+   unsigned int y_sad_zero;
+-  *y_sad = av1_int_pro_motion_estimation(
+-      cpi, x, cm->seq_params->sb_size, mi_row, mi_col, &kZeroMv, &y_sad_zero,
+-      me_search_size_col, me_search_size_row, 1, large_search,
+-      large_search ? thresh_sad : 0);
++  if (!large_search || !use_frame_motion(cpi, x, mi_row, mi_col, thresh_sad,
++                                         y_sad, &y_sad_zero)) {
++    *y_sad = av1_int_pro_motion_estimation(
++        cpi, x, cm->seq_params->sb_size, mi_row, mi_col, &kZeroMv, &y_sad_zero,
++        me_search_size_col, me_search_size_row, 1, large_search,
++        large_search ? thresh_sad : 0);
++  }
+   // The logic below selects whether the motion estimated in the
+   // int_pro_motion() will be used in nonrd_pickmode.
+   if (large_search) {
