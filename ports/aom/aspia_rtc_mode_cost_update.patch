@@ -1,0 +1,16 @@
+diff --git a/av1/encoder/speed_features.c b/av1/encoder/speed_features.c
+index a599ff5..2861f01 100644
+--- a/av1/encoder/speed_features.c
++++ b/av1/encoder/speed_features.c
+@@ -2030,7 +2030,10 @@
+       sf->rt_sf.check_only_zero_zeromv_on_large_blocks = false;
+     else
+       sf->rt_sf.check_only_zero_zeromv_on_large_blocks = true;
+-    sf->rt_sf.frame_level_mode_cost_update = false;
++    // The frame level mode cost update does not pay off with layers.
++    if (cpi->svc.number_spatial_layers > 1 ||
++        cpi->svc.number_temporal_layers > 1)
++      sf->rt_sf.frame_level_mode_cost_update = false;
+ 
+     // Compound mode enabling.
+     sf->rt_sf.ref_frame_comp_nonrd[0] = rtc_ref->ref_frame_comp[0] &&
