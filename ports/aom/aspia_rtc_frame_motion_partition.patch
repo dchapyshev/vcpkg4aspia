@@ -1,5 +1,5 @@
 diff --git a/av1/encoder/var_based_part.c b/av1/encoder/var_based_part.c
-index 23061f8..544fc0a 100644
+index 23061f8..60b14dd 100644
 --- a/av1/encoder/var_based_part.c
 +++ b/av1/encoder/var_based_part.c
 @@ -30,6 +30,7 @@
@@ -10,14 +10,15 @@ index 23061f8..544fc0a 100644
  #include "av1/encoder/var_based_part.h"
  #include "av1/encoder/reconinter_enc.h"
  #include "av1/encoder/rdopt_utils.h"
-@@ -1582,6 +1583,54 @@ static inline void evaluate_neighbour_mvs(AV1_COMP *cpi, MACROBLOCK *x,
+@@ -1582,6 +1583,55 @@ static inline void evaluate_neighbour_mvs(AV1_COMP *cpi, MACROBLOCK *x,
    }
  }
  
 +// Sets the vector of the superblock from the vectors that the changed blocks
 +// of the frame share. The projection search finds motion on one axis only,
-+// thus this function ignores the other vectors. The condition is the same as
-+// the condition for the result of the projection search.
++// thus this function ignores the other vectors. The SAD must decrease more
++// than for the result of the projection search, because a vector that is only
++// near to the motion of camera content is worse than that result.
 +static bool use_frame_motion(const AV1_COMP *cpi, MACROBLOCK *x, int mi_row,
 +                             int mi_col, unsigned int thresh_sad,
 +                             unsigned int *y_sad, unsigned int *y_sad_zero) {
@@ -52,7 +53,7 @@ index 23061f8..544fc0a 100644
 +    }
 +    const unsigned int sad = cpi->ppi->fn_ptr[sb_size].sdf(
 +        src->buf, src->stride, get_buf_from_fullmv(pre, &mv), pre->stride);
-+    if (sad < (sad_zero >> 1) && sad < thresh_sad) {
++    if (sad < (sad_zero >> 3) && sad < thresh_sad) {
 +      mi->mv[0].as_mv = get_mv_from_fullmv(&mv);
 +      *y_sad = sad;
 +      *y_sad_zero = sad_zero;
@@ -65,7 +66,7 @@ index 23061f8..544fc0a 100644
  static void do_int_pro_motion_estimation(AV1_COMP *cpi, MACROBLOCK *x,
                                           unsigned int *y_sad, int mi_row,
                                           int mi_col, int source_sad_nonrd) {
-@@ -1611,10 +1660,13 @@ static void do_int_pro_motion_estimation(AV1_COMP *cpi, MACROBLOCK *x,
+@@ -1611,10 +1661,13 @@ static void do_int_pro_motion_estimation(AV1_COMP *cpi, MACROBLOCK *x,
    const unsigned int thresh_sad =
        (cm->seq_params->sb_size == BLOCK_128X128) ? 50000 : 20000;
    unsigned int y_sad_zero;
