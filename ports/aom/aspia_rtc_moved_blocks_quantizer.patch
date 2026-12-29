@@ -1,5 +1,5 @@
 diff --git a/av1/encoder/nonrd_pickmode.c b/av1/encoder/nonrd_pickmode.c
-index 792a884..766bd02 100644
+index 792a884..0aca744 100644
 --- a/av1/encoder/nonrd_pickmode.c
 +++ b/av1/encoder/nonrd_pickmode.c
 @@ -2904,6 +2904,16 @@ static AOM_NOINLINE void find_moved_block_mode(
@@ -10,7 +10,7 @@ index 792a884..766bd02 100644
 +  // constant coarse quantizer a small limit rejects most of the text that a
 +  // scroll moves, and the text is coded again as palette blocks.
 +  unsigned int max_pred_error = 4;
-+  if (x->source_variance > 300 && cpi->rc.percent_blocks_with_motion >= 20 &&
++  if (x->source_variance > 300 && motion->is_scroll &&
 +      cpi->oxcf.rc_cfg.best_allowed_q == cpi->oxcf.rc_cfg.worst_allowed_q) {
 +    const unsigned int step =
 +        av1_ac_quant_QTX(cm->quant_params.base_qindex, 0, AOM_BITS_8) >> 3;
