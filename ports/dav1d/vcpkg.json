@@ -1,5 +1,4 @@
 {
-  "$aspia": "The version is 1.6.0. It was 1.5.5.",
   "name": "dav1d",
   "version": "1.6.0",
   "description": "dav1d is a new open-source AV1 decoder developed by the VideoLAN and FFmpeg communities and sponsored by the Alliance for Open Media.",
