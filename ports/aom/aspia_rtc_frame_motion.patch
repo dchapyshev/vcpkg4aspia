@@ -12,7 +12,7 @@ index bf5e0abc38..5f6e6b5942 100644
              "${AOM_ROOT}/av1/encoder/global_motion.h"
              "${AOM_ROOT}/av1/encoder/global_motion_facade.c"
 diff --git a/av1/encoder/encoder.h b/av1/encoder/encoder.h
-index 1910d8ec52..1da0998d83 100644
+index d4aaa53609..49e6d3caa9 100644
 --- a/av1/encoder/encoder.h
 +++ b/av1/encoder/encoder.h
 @@ -44,6 +44,7 @@
@@ -23,7 +23,7 @@ index 1910d8ec52..1da0998d83 100644
  #include "av1/encoder/global_motion.h"
  #include "av1/encoder/level.h"
  #include "av1/encoder/lookahead.h"
-@@ -3778,6 +3779,11 @@ typedef struct AV1_COMP {
+@@ -3785,6 +3786,11 @@ typedef struct AV1_COMP {
     */
    int src_sad_blk_alloc_size;
  
@@ -37,10 +37,10 @@ index 1910d8ec52..1da0998d83 100644
     * It is only used for CBR mode.
 diff --git a/av1/encoder/frame_motion.c b/av1/encoder/frame_motion.c
 new file mode 100644
-index 0000000000..0f1b08992e
+index 0000000000..2aeac96aee
 --- /dev/null
 +++ b/av1/encoder/frame_motion.c
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,311 @@
 +/*
 + * Copyright (c) 2026, Alliance for Open Media. All rights reserved.
 + *
@@ -55,6 +55,7 @@ index 0000000000..0f1b08992e
 +#include <limits.h>
 +#include <stdbool.h>
 +#include <stdint.h>
++#include <string.h>
 +
 +#include "config/aom_dsp_rtcd.h"
 +
@@ -117,15 +118,20 @@ index 0000000000..0f1b08992e
 +  for (int i = 0; i < size / 2; ++i) sums[i] = sums[2 * i] + sums[2 * i + 1];
 +}
 +
-+// Offset of the block in ref along the rows or the columns, from -before to
-+// after. Matches the sums of pairs of lines, so it can be off by one.
++// Offsets of the block in ref along the rows or the columns, from -before to
++// after, matched on pairs of lines that start at an even and at an odd line.
++// A pair match can be off by one, and sharp content matches only where the
++// pairs line up. Returns the number of offsets, 1 when the range is too short
++// for the odd pairs.
 +static int match_lines(const uint8_t *src, int src_stride, const uint8_t *ref,
-+                       int ref_stride, int before, int after, bool rows) {
++                       int ref_stride, int before, int after, bool rows,
++                       int offsets[2], int vars[2]) {
 +  // Two sums add up to less than 512.
 +  const int norm = 6;
 +  const int ref_size = before + FM_BLOCK + after;
 +  int16_t src_sums[FM_BLOCK];
 +  int16_t ref_sums[FM_BLOCK + 2 * FM_SEARCH_RANGE];
++  int16_t odd_sums[FM_BLOCK + 2 * FM_SEARCH_RANGE];
 +  if (rows) {
 +    aom_int_pro_col(src_sums, src, src_stride, FM_BLOCK, FM_BLOCK, norm);
 +    aom_int_pro_col(ref_sums, ref - before * ref_stride, ref_stride, FM_BLOCK,
@@ -136,15 +142,26 @@ index 0000000000..0f1b08992e
 +                    norm);
 +  }
 +  sum_pairs(src_sums, FM_BLOCK);
++  const int odd_size = ref_size - 2;
++  memcpy(odd_sums, ref_sums + 1, odd_size * sizeof(*odd_sums));
++  sum_pairs(odd_sums, odd_size);
 +  sum_pairs(ref_sums, ref_size);
-+  int var;
-+  const int offset =
-+      av1_vector_match(ref_sums, src_sums, /*bwl=*/3, /*search_size_top=*/0,
-+                       (before + after) / 2, /*full_search=*/1, &var);
-+  return 2 * offset - before;
++  offsets[0] = 2 * av1_vector_match(ref_sums, src_sums, /*bwl=*/3,
++                                    /*search_size_top=*/0, (before + after) / 2,
++                                    /*full_search=*/1, &vars[0]) -
++               before;
++  if (before + after < 2) return 1;
++  offsets[1] =
++      2 * av1_vector_match(odd_sums, src_sums, /*bwl=*/3,
++                           /*search_size_top=*/0, (before + after) / 2 - 1,
++                           /*full_search=*/1, &vars[1]) +
++      1 - before;
++  return 2;
 +}
 +
-+// Finds the offset along one axis first, then the other offset there.
++// Finds the offset along one axis first, then the other offset there. The
++// first axis is matched before the other offset is known, so the offsets of
++// both line pairings are tried and the block SAD picks one.
 +static FULLPEL_MV search_block(const AV1_COMP *cpi,
 +                               const YV12_BUFFER_CONFIG *src,
 +                               const YV12_BUFFER_CONFIG *last_src, int x, int y,
@@ -157,28 +174,54 @@ index 0000000000..0f1b08992e
 +  const int right =
 +      AOMMIN(FM_SEARCH_RANGE, src->y_crop_width - FM_BLOCK - x) & ~15;
 +  const uint8_t *const buf = luma_at(src, x, y);
-+  int row = 0;
-+  int col = 0;
-+  for (int i = 0; i < 2; ++i) {
-+    const uint8_t *const ref = luma_at(last_src, x + col, y + row);
-+    if (rows_first == (i == 0)) {
-+      row = match_lines(buf, src->y_stride, ref, last_src->y_stride, top,
-+                        bottom, /*rows=*/true);
-+    } else {
-+      col = match_lines(buf, src->y_stride, ref, last_src->y_stride, left,
-+                        right, /*rows=*/false);
-+    }
-+  }
++  int first[2];
++  int first_vars[2];
++  const int num_first =
++      rows_first ? match_lines(buf, src->y_stride, luma_at(last_src, x, y),
++                               last_src->y_stride, top, bottom,
++                               /*rows=*/true, first, first_vars)
++                 : match_lines(buf, src->y_stride, luma_at(last_src, x, y),
++                               last_src->y_stride, left, right,
++                               /*rows=*/false, first, first_vars);
 +
 +  FULLPEL_MV best_mv = kZeroFullMv;
 +  unsigned int best_sad = UINT_MAX;
-+  for (int r = row - 1; r <= row + 1; ++r) {
-+    for (int c = col - 1; c <= col + 1; ++c) {
-+      const FULLPEL_MV mv = { (int16_t)r, (int16_t)c };
-+      const unsigned int sad = block_sad(cpi, src, last_src, x, y, mv);
-+      if (sad < best_sad) {
-+        best_sad = sad;
-+        best_mv = mv;
++  for (int i = 0; i < num_first; ++i) {
++    int second[2];
++    int second_vars[2];
++    int row;
++    int col;
++    int num_second;
++    if (rows_first) {
++      row = first[i];
++      num_second =
++          match_lines(buf, src->y_stride, luma_at(last_src, x, y + row),
++                      last_src->y_stride, left, right,
++                      /*rows=*/false, second, second_vars);
++    } else {
++      col = first[i];
++      num_second =
++          match_lines(buf, src->y_stride, luma_at(last_src, x + col, y),
++                      last_src->y_stride, top, bottom,
++                      /*rows=*/true, second, second_vars);
++    }
++    // The other offset is known here, so the better pairing is right.
++    const int other = num_second == 2 && second_vars[1] < second_vars[0]
++                          ? second[1]
++                          : second[0];
++    if (rows_first) {
++      col = other;
++    } else {
++      row = other;
++    }
++    for (int r = row - 1; r <= row + 1; ++r) {
++      for (int c = col - 1; c <= col + 1; ++c) {
++        const FULLPEL_MV mv = { (int16_t)r, (int16_t)c };
++        const unsigned int sad = block_sad(cpi, src, last_src, x, y, mv);
++        if (sad < best_sad) {
++          best_sad = sad;
++          best_mv = mv;
++        }
 +      }
 +    }
 +  }

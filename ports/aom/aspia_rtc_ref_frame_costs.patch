@@ -1,5 +1,5 @@
 diff --git a/av1/encoder/nonrd_opt.h b/av1/encoder/nonrd_opt.h
-index 0d58c5fa61..37fbf9e059 100644
+index f12b533bee..abd57aef31 100644
 --- a/av1/encoder/nonrd_opt.h
 +++ b/av1/encoder/nonrd_opt.h
 @@ -101,6 +101,8 @@ typedef struct {
@@ -12,7 +12,7 @@ index 0d58c5fa61..37fbf9e059 100644
    int_mv frame_mv[MB_MODE_COUNT][REF_FRAMES];
    //! Array to hold best mv for all modes and reference frames
 diff --git a/av1/encoder/nonrd_pickmode.c b/av1/encoder/nonrd_pickmode.c
-index 4184ba918d..792a884797 100644
+index 7a9f07b46d..2ef2709966 100644
 --- a/av1/encoder/nonrd_pickmode.c
 +++ b/av1/encoder/nonrd_pickmode.c
 @@ -389,12 +389,50 @@ static int search_new_mv(AV1_COMP *cpi, MACROBLOCK *x,
@@ -128,7 +128,7 @@ index 4184ba918d..792a884797 100644
      }
    }
  }
-@@ -2933,11 +2979,6 @@ static AOM_FORCE_INLINE void set_params_nonrd_pick_inter_mode(
+@@ -2940,11 +2986,6 @@ static AOM_FORCE_INLINE void set_params_nonrd_pick_inter_mode(
  
    init_best_pickmode(&search_state->best_pickmode);
  
@@ -140,7 +140,7 @@ index 4184ba918d..792a884797 100644
    // Reset flag to indicate modes evaluated
    av1_zero(search_state->mode_checked);
  
-@@ -2989,6 +3030,12 @@ static AOM_FORCE_INLINE void set_params_nonrd_pick_inter_mode(
+@@ -2997,6 +3038,12 @@ static AOM_FORCE_INLINE void set_params_nonrd_pick_inter_mode(
      find_moved_block_mode(cpi, x, bsize, segment_id, search_state);
    }
  
@@ -153,7 +153,7 @@ index 4184ba918d..792a884797 100644
    skip_pred_mv = x->force_zeromv_skip_for_blk ||
                   (x->nonrd_prune_ref_frame_search > 2 &&
                    x->color_sensitivity[COLOR_SENS_IDX(AOM_PLANE_U)] != 2 &&
-@@ -3643,7 +3690,12 @@ static AOM_FORCE_INLINE bool handle_inter_mode_nonrd(
+@@ -3654,7 +3701,12 @@ static AOM_FORCE_INLINE bool handle_inter_mode_nonrd(
      search_state->vars[INTER_OFFSET(GLOBALMV)][ref_frame] = var;
    }
  
@@ -167,7 +167,7 @@ index 4184ba918d..792a884797 100644
  
    search_state->this_rdc.rdcost = RDCOST(x->rdmult, search_state->this_rdc.rate,
                                           search_state->this_rdc.dist);
-@@ -4161,6 +4213,7 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
+@@ -4172,6 +4224,7 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
    }
  
    x->min_dist_inter_uv = INT64_MAX;
@@ -175,7 +175,7 @@ index 4184ba918d..792a884797 100644
    for (int idx = 0; idx < num_inter_modes + tot_num_comp_modes; ++idx) {
      // If we are at the first compound mode, and the single modes already
      // perform well, then end the search.
-@@ -4212,6 +4265,12 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
+@@ -4223,6 +4276,12 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
                                bsize, comp_use_zero_zeromv_only, check_globalmv))
        continue;
  

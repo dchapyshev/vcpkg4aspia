@@ -1,8 +1,8 @@
 diff --git a/aom/aomcx.h b/aom/aomcx.h
-index b7e0886..e92da8c 100644
+index 3f7984370d..85f572ae3d 100644
 --- a/aom/aomcx.h
 +++ b/aom/aomcx.h
-@@ -187,6 +187,10 @@
+@@ -199,6 +199,10 @@ enum aome_enc_control_id {
  
    /*!\brief Codec control function to pass an Active map to encoder,
     * aom_active_map_t* parameter.
@@ -14,10 +14,10 @@ index b7e0886..e92da8c 100644
    AOME_SET_ACTIVEMAP = 9,
  
 diff --git a/av1/av1_cx_iface.c b/av1/av1_cx_iface.c
-index 4f7be53..7c9abd1 100644
+index 3d242ee17e..50bd416589 100644
 --- a/av1/av1_cx_iface.c
 +++ b/av1/av1_cx_iface.c
-@@ -3345,6 +3345,8 @@
+@@ -3378,6 +3378,8 @@ static aom_codec_err_t encoder_encode(aom_codec_alg_priv_t *ctx,
    AV1_COMP *cpi_lap = ppi->cpi_lap;
    if (ppi->cpi == NULL) return AOM_CODEC_INVALID_PARAM;
  
@@ -27,10 +27,10 @@ index 4f7be53..7c9abd1 100644
    ppi->cpi->last_coded_height = ppi->cpi->oxcf.frm_dim_cfg.height;
  
 diff --git a/av1/encoder/encode_strategy.c b/av1/encoder/encode_strategy.c
-index b4f7e96..6dc1c4f 100644
+index 7f631c24fd..968eabc969 100644
 --- a/av1/encoder/encode_strategy.c
 +++ b/av1/encoder/encode_strategy.c
-@@ -1766,6 +1766,10 @@
+@@ -1765,6 +1765,10 @@ int av1_encode_strategy(AV1_COMP *const cpi, size_t *const size,
      av1_set_screen_content_options(cpi, features);
    }
  
@@ -41,7 +41,7 @@ index b4f7e96..6dc1c4f 100644
  #if CONFIG_REALTIME_ONLY
    if (av1_encode(cpi, dest, dest_size, &frame_input, &frame_params,
                   &frame_size) != AOM_CODEC_OK) {
-@@ -1784,6 +1788,8 @@
+@@ -1783,6 +1787,8 @@ int av1_encode_strategy(AV1_COMP *const cpi, size_t *const size,
    }
  #endif  // CONFIG_REALTIME_ONLY
  
@@ -51,10 +51,10 @@ index b4f7e96..6dc1c4f 100644
    // calculation.
    if (is_psnr_calc_enabled(cpi) && cpi->sf.rt_sf.use_rtc_tf) {
 diff --git a/av1/encoder/encoder.c b/av1/encoder/encoder.c
-index d287ef8..3d75bc0 100644
+index a8d82690c8..7e46506724 100644
 --- a/av1/encoder/encoder.c
 +++ b/av1/encoder/encoder.c
-@@ -266,12 +266,15 @@
+@@ -300,12 +300,15 @@ int av1_set_active_map(AV1_COMP *cpi, unsigned char *new_map_16x16, int rows,
        }
        cpi->active_map.enabled = 1;
        cpi->active_map.update = 1;
@@ -70,7 +70,7 @@ index d287ef8..3d75bc0 100644
      }
      return 0;
    }
-@@ -5071,6 +5074,24 @@
+@@ -5105,6 +5108,24 @@ static int apply_denoise_2d(AV1_COMP *cpi, const YV12_BUFFER_CONFIG *sd,
  }
  #endif
  
@@ -95,7 +95,7 @@ index d287ef8..3d75bc0 100644
  int av1_receive_raw_frame(AV1_COMP *cpi, aom_enc_frame_flags_t frame_flags,
                            const YV12_BUFFER_CONFIG *sd, int64_t time_stamp,
                            int64_t end_time) {
-@@ -5158,10 +5179,18 @@
+@@ -5192,10 +5213,18 @@ int av1_receive_raw_frame(AV1_COMP *cpi, aom_enc_frame_flags_t frame_flags,
    }
  #endif  //  CONFIG_DENOISE
  
@@ -116,10 +116,10 @@ index d287ef8..3d75bc0 100644
  #if CONFIG_INTERNAL_STATS
    aom_usec_timer_mark(&timer);
 diff --git a/av1/encoder/encoder.h b/av1/encoder/encoder.h
-index 79b002f..54c93cb 100644
+index 49e6d3caa9..e8dfeb4cfd 100644
 --- a/av1/encoder/encoder.h
 +++ b/av1/encoder/encoder.h
-@@ -1879,6 +1879,10 @@
+@@ -1913,6 +1913,10 @@ typedef struct ActiveMap {
    int mi_rows;
    int mi_cols;
    unsigned char *map;
@@ -130,7 +130,7 @@ index 79b002f..54c93cb 100644
  } ActiveMap;
  
  /*!\endcond */
-@@ -4281,6 +4285,23 @@
+@@ -4333,6 +4337,23 @@ static inline int is_one_pass_rt_params(const AV1_COMP *cpi) {
           (cpi->oxcf.mode == REALTIME || cpi->svc.number_spatial_layers > 1);
  }
  
@@ -155,7 +155,7 @@ index 79b002f..54c93cb 100644
  static inline int use_rtc_reference_structure_one_layer(const AV1_COMP *cpi) {
    return is_one_pass_rt_params(cpi) && cpi->ppi->number_spatial_layers == 1 &&
 diff --git a/av1/encoder/extend.c b/av1/encoder/extend.c
-index 6e77bcb..5cc468f 100644
+index 6e77bcbfd1..5cc468fdaa 100644
 --- a/av1/encoder/extend.c
 +++ b/av1/encoder/extend.c
 @@ -10,6 +10,7 @@
@@ -166,7 +166,7 @@ index 6e77bcb..5cc468f 100644
  
  #include "aom_dsp/aom_dsp_common.h"
  #include "aom_mem/aom_mem.h"
-@@ -161,3 +162,49 @@
+@@ -161,3 +162,49 @@ void av1_copy_and_extend_frame(const YV12_BUFFER_CONFIG *src,
                            chroma_step);
    }
  }
@@ -217,10 +217,10 @@ index 6e77bcb..5cc468f 100644
 +  }
 +}
 diff --git a/av1/encoder/extend.h b/av1/encoder/extend.h
-index a911198..548901f 100644
+index a9111981c2..548901f609 100644
 --- a/av1/encoder/extend.h
 +++ b/av1/encoder/extend.h
-@@ -22,6 +22,13 @@
+@@ -22,6 +22,13 @@ extern "C" {
  void av1_copy_and_extend_frame(const YV12_BUFFER_CONFIG *src,
                                 YV12_BUFFER_CONFIG *dst);
  
@@ -235,7 +235,7 @@ index a911198..548901f 100644
  }  // extern "C"
  #endif
 diff --git a/av1/encoder/lookahead.c b/av1/encoder/lookahead.c
-index 7dcabf9..f62ea95 100644
+index 7dcabf9710..f62ea95dae 100644
 --- a/av1/encoder/lookahead.c
 +++ b/av1/encoder/lookahead.c
 @@ -9,13 +9,16 @@
@@ -255,7 +255,7 @@ index 7dcabf9..f62ea95 100644
  #include "av1/encoder/extend.h"
  #include "av1/encoder/lookahead.h"
  
-@@ -38,6 +41,7 @@
+@@ -38,6 +41,7 @@ void av1_lookahead_destroy(struct lookahead_ctx *ctx) {
        for (i = 0; i < ctx->max_sz; i++) aom_free_frame_buffer(&ctx->buf[i].img);
        free(ctx->buf);
      }
@@ -263,7 +263,7 @@ index 7dcabf9..f62ea95 100644
      free(ctx);
    }
  }
-@@ -96,9 +100,76 @@
+@@ -96,9 +100,76 @@ int av1_lookahead_full(const struct lookahead_ctx *ctx) {
    return ctx->read_ctxs[ENCODE_STAGE].sz >= ctx->read_ctxs[ENCODE_STAGE].pop_sz;
  }
  
@@ -341,7 +341,7 @@ index 7dcabf9..f62ea95 100644
    int width = src->y_crop_width;
    int height = src->y_crop_height;
    int uv_width = src->uv_crop_width;
-@@ -124,13 +195,22 @@
+@@ -124,13 +195,22 @@ int av1_lookahead_push(struct lookahead_ctx *ctx, const YV12_BUFFER_CONFIG *src,
                     uv_height != buf->img.uv_crop_height;
  
    if (new_dimensions) {
@@ -366,10 +366,10 @@ index 7dcabf9..f62ea95 100644
    buf->ts_start = ts_start;
    buf->ts_end = ts_end;
 diff --git a/av1/encoder/lookahead.h b/av1/encoder/lookahead.h
-index 31dcc84..6d7c1b7 100644
+index 31dcc84746..6d7c1b7541 100644
 --- a/av1/encoder/lookahead.h
 +++ b/av1/encoder/lookahead.h
-@@ -29,12 +29,16 @@
+@@ -29,12 +29,16 @@ extern "C" {
  #define MAX_LAP_BUFFERS 48
  #define MAX_TOTAL_BUFFERS (MAX_LAG_BUFFERS + MAX_LAP_BUFFERS)
  
@@ -386,7 +386,7 @@ index 31dcc84..6d7c1b7 100644
  };
  
  // The max of past frames we want to keep in the queue.
-@@ -57,6 +61,16 @@
+@@ -57,6 +61,16 @@ struct lookahead_ctx {
    int push_frame_count; /* Number of frames that have been pushed in the queue*/
    uint8_t
        max_pre_frames; /* Maximum number of past frames allowed in the queue */
@@ -403,7 +403,7 @@ index 31dcc84..6d7c1b7 100644
  };
  /*!\endcond */
  
-@@ -91,10 +105,14 @@
+@@ -91,10 +105,14 @@ int av1_lookahead_full(const struct lookahead_ctx *ctx);
   * \param[in] alloc_pyramid     Whether to allocate a downsampling pyramid
   *                              for each frame buffer
   * \param[in] flags             Flags set on this frame
@@ -420,10 +420,10 @@ index 31dcc84..6d7c1b7 100644
  /**\brief Get the next source buffer to encode
   *
 diff --git a/av1/encoder/ratectrl.c b/av1/encoder/ratectrl.c
-index f286c37..3d9e09d 100644
+index fdf9788e0a..76fd2e7a64 100644
 --- a/av1/encoder/ratectrl.c
 +++ b/av1/encoder/ratectrl.c
-@@ -3854,29 +3855,30 @@
+@@ -3750,29 +3750,30 @@ static void dynamic_resize_one_pass_cbr(AV1_COMP *cpi, int one_half_only) {
    return;
  }
  
@@ -464,7 +464,7 @@ index f286c37..3d9e09d 100644
  }
  
  // Set to true if this frame is a recovery frame, for 1 layer RPS,
-@@ -3924,7 +3926,7 @@
+@@ -3820,7 +3821,7 @@ void av1_get_one_pass_rt_params(AV1_COMP *cpi, FRAME_TYPE *const frame_type,
    }
    cpi->ppi->rtc_ref.bias_recovery_frame = set_flag_rps_bias_recovery_frame(cpi);
    // Set frame type.
@@ -474,7 +474,7 @@ index f286c37..3d9e09d 100644
      p_rc->this_key_frame_forced =
          cm->current_frame.frame_number != 0 && rc->frames_to_key == 0;
 diff --git a/av1/encoder/ratectrl.h b/av1/encoder/ratectrl.h
-index 3f75b03..a243cad 100644
+index 3f75b03153..a243cadc69 100644
 --- a/av1/encoder/ratectrl.h
 +++ b/av1/encoder/ratectrl.h
 @@ -12,6 +12,8 @@
@@ -486,7 +486,7 @@ index 3f75b03..a243cad 100644
  #include "aom/aom_codec.h"
  #include "aom/aom_integer.h"
  
-@@ -641,6 +643,10 @@
+@@ -641,6 +643,10 @@ int av1_rc_get_default_min_gf_interval(int width, int height, double framerate);
  // encode_frame_to_data_rate() function.
  struct EncodeFrameInput;
  

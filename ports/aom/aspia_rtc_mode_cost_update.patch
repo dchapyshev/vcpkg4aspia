@@ -1,8 +1,8 @@
 diff --git a/av1/encoder/speed_features.c b/av1/encoder/speed_features.c
-index a599ff5..2861f01 100644
+index 44401d6585..9287220154 100644
 --- a/av1/encoder/speed_features.c
 +++ b/av1/encoder/speed_features.c
-@@ -2030,7 +2030,10 @@
+@@ -2030,7 +2030,10 @@ static void set_rt_speed_feature_framesize_dependent(const AV1_COMP *const cpi,
        sf->rt_sf.check_only_zero_zeromv_on_large_blocks = false;
      else
        sf->rt_sf.check_only_zero_zeromv_on_large_blocks = true;

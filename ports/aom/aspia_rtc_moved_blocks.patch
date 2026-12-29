@@ -1,8 +1,49 @@
+diff --git a/av1/encoder/encodeframe.c b/av1/encoder/encodeframe.c
+index 5eaeb73907..06c9cceabf 100644
+--- a/av1/encoder/encodeframe.c
++++ b/av1/encoder/encodeframe.c
+@@ -2788,6 +2788,20 @@ static inline void encode_frame_internal(AV1_COMP *cpi) {
+   av1_initialize_rd_consts(cpi);
+   av1_set_sad_per_bit(cpi, &x->sadperbit, quant_params->base_qindex);
+   populate_thresh_to_force_zeromv_skip(cpi);
++  // A moved block copies LAST, so keep its error near the finer of the two q.
++  // Upper temporal layers code no boosted frame, so use the base layer's.
++  const SVC *const svc = &cpi->svc;
++  const int boosted_qindex =
++      svc->temporal_layer_id > 0
++          ? svc->layer_context[LAYER_IDS_TO_IDX(svc->spatial_layer_id, 0,
++                                                svc->number_temporal_layers)]
++                .p_rc.last_boosted_qindex
++          : cpi->ppi->p_rc.last_boosted_qindex;
++  const int ref_qindex = boosted_qindex > 0
++                             ? AOMMIN(quant_params->base_qindex, boosted_qindex)
++                             : quant_params->base_qindex;
++  const int ac_q = av1_ac_quant_QTX(ref_qindex, 0, AOM_BITS_8);
++  cpi->frame_motion.recon_sse_limit = clamp((ac_q * ac_q) >> 8, 1, 4);
+   av1_init_tx_type_prune_mask(cpi);
+ 
+   enc_row_mt->sync_read_ptr = av1_row_mt_sync_read_dummy;
+diff --git a/av1/encoder/frame_motion.h b/av1/encoder/frame_motion.h
+index 3a50c940c1..176cd1b591 100644
+--- a/av1/encoder/frame_motion.h
++++ b/av1/encoder/frame_motion.h
+@@ -39,6 +39,11 @@ typedef struct {
+    * up to FRAME_MOTION_MAX_MISSES.
+    */
+   int num_misses;
++  /*!
++   * Largest SSE per pixel at which LAST still predicts a moved block, from the
++   * quantizer of this frame and of the last boosted frame.
++   */
++  unsigned int recon_sse_limit;
+ } FrameMotionInfo;
+ 
+ struct AV1_COMP;
 diff --git a/av1/encoder/nonrd_opt.h b/av1/encoder/nonrd_opt.h
-index c33d56c8dd..0d58c5fa61 100644
+index c33d56c8dd..f12b533bee 100644
 --- a/av1/encoder/nonrd_opt.h
 +++ b/av1/encoder/nonrd_opt.h
-@@ -113,6 +113,11 @@ typedef struct {
+@@ -113,6 +113,14 @@ typedef struct {
    uint8_t mode_checked[MB_MODE_COUNT][REF_FRAMES];
    //! Array to hold flag indicating if scaled reference frame is used.
    bool use_scaled_ref_frame[REF_FRAMES];
@@ -11,11 +52,14 @@ index c33d56c8dd..0d58c5fa61 100644
 +  PREDICTION_MODE moved_mode;
 +  //! Motion vector of moved_mode
 +  int_mv moved_mv;
++  //! Whether the other modes are skipped for moved_mode. When false, NEWMV
++  //! of LAST only takes moved_mv in the full search.
++  bool moved_prune;
  } InterModeSearchStateNonrd;
  
  static const uint8_t b_width_log2_lookup[BLOCK_SIZES] = { 0, 0, 1, 1, 1, 2,
 diff --git a/av1/encoder/nonrd_pickmode.c b/av1/encoder/nonrd_pickmode.c
-index 80613086b5..4184ba918d 100644
+index 80613086b5..7a9f07b46d 100644
 --- a/av1/encoder/nonrd_pickmode.c
 +++ b/av1/encoder/nonrd_pickmode.c
 @@ -25,6 +25,7 @@
@@ -26,13 +70,14 @@ index 80613086b5..4184ba918d 100644
  #include "av1/encoder/intra_mode_search.h"
  #include "av1/encoder/intra_mode_search_utils.h"
  #include "av1/encoder/mcomp.h"
-@@ -2826,6 +2827,81 @@ static inline bool prune_compoundmode_with_singlemode_var(
+@@ -2826,6 +2827,88 @@ static inline bool prune_compoundmode_with_singlemode_var(
    return false;
  }
  
 +// Looks for a vector of the frame motion at which the block source matches the
 +// last source and the LAST reference predicts the block well. Sets moved_mode
-+// to the LAST mode that codes that vector.
++// to the LAST mode that codes that vector, and moved_prune when the prediction
++// is good enough to skip the other modes.
 +static AOM_NOINLINE void find_moved_block_mode(
 +    const AV1_COMP *cpi, const MACROBLOCK *x, BLOCK_SIZE bsize,
 +    unsigned char segment_id, InterModeSearchStateNonrd *search_state) {
@@ -62,7 +107,8 @@ index 80613086b5..4184ba918d 100644
 +  const aom_variance_fn_t vf = cpi->ppi->fn_ptr[bsize].vf;
 +  const unsigned int num_pels = bw * bh;
 +  int found = -1;
-+  for (int i = 0; i < motion->num_mvs && found < 0; ++i) {
++  bool tight = false;
++  for (int i = 0; i < motion->num_mvs && !tight; ++i) {
 +    const FULLPEL_MV mv = motion->mvs[i];
 +    if (x0 + mv.col < 0 || y0 + mv.row < 0 || x0 + mv.col + bw > width ||
 +        y0 + mv.row + bh > height || !av1_is_fullmv_in_range(&x->mv_limits, mv))
@@ -77,16 +123,20 @@ index 80613086b5..4184ba918d 100644
 +    // the block well too.
 +    vf(src->buf, src->stride, get_buf_from_fullmv(pre, &mv), pre->stride, &sse);
 +    if (sse > 4 * num_pels) continue;
-+    found = i;
++    // Over the limit the vector is still offered, but the full search runs.
++    tight = sse <= motion->recon_sse_limit * num_pels;
++    if (found < 0 || tight) found = i;
 +  }
 +  if (found < 0) return;
 +
 +  int_mv this_mv;
 +  this_mv.as_mv = get_mv_from_fullmv(&motion->mvs[found]);
 +  if (this_mv.as_int == search_state->frame_mv[NEARESTMV][LAST_FRAME].as_int) {
++    if (!tight) return;
 +    search_state->moved_mode = NEARESTMV;
 +  } else if (this_mv.as_int ==
 +             search_state->frame_mv[NEARMV][LAST_FRAME].as_int) {
++    if (!tight) return;
 +    search_state->moved_mode = NEARMV;
 +  } else {
 +    // A flat block matches any vector, so a new one is not worth its bits.
@@ -103,50 +153,55 @@ index 80613086b5..4184ba918d 100644
 +    search_state->moved_mode = NEWMV;
 +  }
 +  search_state->moved_mv = this_mv;
++  search_state->moved_prune = tight;
 +}
 +
  // Function to setup parameters used for inter mode evaluation in non-rd.
  static AOM_FORCE_INLINE void set_params_nonrd_pick_inter_mode(
      AV1_COMP *cpi, MACROBLOCK *x, InterModeSearchStateNonrd *search_state,
-@@ -2908,6 +2984,11 @@ static AOM_FORCE_INLINE void set_params_nonrd_pick_inter_mode(
+@@ -2908,6 +2991,12 @@ static AOM_FORCE_INLINE void set_params_nonrd_pick_inter_mode(
      }
    }
  
 +  search_state->moved_mode = MB_MODE_COUNT;
-+  if (cpi->frame_motion.num_mvs > 0) {
++  search_state->moved_prune = false;
++  if (cpi->sf.rt_sf.moved_block_fast_path && cpi->frame_motion.num_mvs > 0) {
 +    find_moved_block_mode(cpi, x, bsize, segment_id, search_state);
 +  }
 +
    skip_pred_mv = x->force_zeromv_skip_for_blk ||
                   (x->nonrd_prune_ref_frame_search > 2 &&
                    x->color_sensitivity[COLOR_SENS_IDX(AOM_PLANE_U)] != 2 &&
-@@ -2969,6 +3050,9 @@ static AOM_FORCE_INLINE bool skip_inter_mode_nonrd(
+@@ -2969,6 +3058,9 @@ static AOM_FORCE_INLINE bool skip_inter_mode_nonrd(
    MB_MODE_INFO *const mi = xd->mi[0];
    const REAL_TIME_SPEED_FEATURES *const rt_sf = &cpi->sf.rt_sf;
  
 +  const PREDICTION_MODE moved_mode = search_state->moved_mode;
-+  if (moved_mode != MB_MODE_COUNT && idx >= num_inter_modes) return true;
++  if (search_state->moved_prune && idx >= num_inter_modes) return true;
 +
    // Skip compound mode based on reference frame mask and type of the mode and
    // for allowed compound modes, setup ref mv stack and reference frame.
    if (idx >= num_inter_modes) {
-@@ -3002,6 +3086,15 @@ static AOM_FORCE_INLINE bool skip_inter_mode_nonrd(
+@@ -3002,6 +3094,18 @@ static AOM_FORCE_INLINE bool skip_inter_mode_nonrd(
      if (*this_mode != GLOBALMV || *ref_frame != ALTREF_FRAME) return true;
    }
  
 +  // A moved block tests the mode of its vector, and NEARESTMV and NEARMV of
 +  // LAST when the usual rules allow them, as they may predict as well for
 +  // fewer bits.
-+  if (moved_mode != MB_MODE_COUNT) {
++  if (search_state->moved_prune) {
 +    if (*ref_frame != LAST_FRAME) return true;
 +    if (*this_mode == moved_mode) return false;
 +    if (*this_mode != NEARESTMV && *this_mode != NEARMV) return true;
++  } else if (moved_mode == NEWMV && *ref_frame == LAST_FRAME &&
++             *this_mode == NEWMV) {
++    return false;
 +  }
 +
    if (!segfeature_active(seg, segment_id, SEG_LVL_REF_FRAME) &&
        cpi->sf.rt_sf.skip_newmv_mode_sad_screen && cpi->rc.high_source_sad &&
        x->content_state_sb.source_sad_nonrd >= kMedSad && bsize <= BLOCK_16X16 &&
-@@ -3226,7 +3319,11 @@ static AOM_FORCE_INLINE bool handle_inter_mode_nonrd(
+@@ -3226,7 +3330,11 @@ static AOM_FORCE_INLINE bool handle_inter_mode_nonrd(
  
    (void)ctx;
  
@@ -159,7 +214,7 @@ index 80613086b5..4184ba918d 100644
      // Set the NEWMV_LAST to the sb MV.
      search_state->frame_mv[NEWMV][LAST_FRAME].as_int = x->sb_me_mv.as_int;
    } else if (this_mode == NEWMV && !force_mv_inter_layer) {
-@@ -3251,8 +3348,8 @@ static AOM_FORCE_INLINE bool handle_inter_mode_nonrd(
+@@ -3251,8 +3359,8 @@ static AOM_FORCE_INLINE bool handle_inter_mode_nonrd(
      }
    }
  
@@ -170,11 +225,11 @@ index 80613086b5..4184ba918d 100644
      // When NEWMV reuses the superblock ME vector (x->sb_me_mv, searched
      // relative to (0, 0)) or an inter-layer SVC motion vector, search_new_mv()
      // is bypassed. Clamp the motion vector to the valid subpel search range
-@@ -4050,8 +4147,10 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
+@@ -4050,8 +4158,10 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
      set_block_source_sad(cpi, x, bsize, &search_state.yv12_mb[LAST_FRAME][0]);
    }
  
-+  const bool moved_block = search_state.moved_mode != MB_MODE_COUNT;
++  const bool moved_block = search_state.moved_prune;
 +
    int sb_me_has_been_tested = 0;
 -  x->sb_me_block = x->sb_me_partition;
@@ -182,7 +237,7 @@ index 80613086b5..4184ba918d 100644
    // Only use this feature (force testing of superblock motion) if coding
    // block size is large.
    if (x->sb_me_block) {
-@@ -4201,9 +4300,11 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
+@@ -4201,9 +4311,11 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
  
    // Evaluate Intra modes in inter frame
    unsigned int best_intra_sad_norm = UINT_MAX;
@@ -195,7 +250,7 @@ index 80613086b5..4184ba918d 100644
      av1_estimate_intra_mode(cpi, x, bsize, best_early_term,
                              search_state.ref_costs_single[INTRA_FRAME],
                              reuse_inter_pred, &orig_dst, tmp_buffer,
-@@ -4218,16 +4319,18 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
+@@ -4218,10 +4330,12 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
                            (cpi->rc.high_motion_content_screen_rtc ||
                             cpi->rc.frame_source_sad < 1000);
  
@@ -212,13 +267,6 @@ index 80613086b5..4184ba918d 100644
  
    if (try_palette && prune_palette_testing_inter(cpi, x->source_variance))
      x->color_palette_thresh =
-         cpi->sf.rt_sf.prune_palette_search_nonrd > 2 ? 20 : 32;
- 
--  if (!inter_forced_on_segment) {
-+  if (!inter_forced_on_segment && !moved_block) {
-     // Perform screen content mode evaluation for non-rd
-     handle_screen_content_mode_nonrd(cpi, x, &search_state, this_mode_pred, ctx,
-                                      tmp_buffer, &orig_dst, skip_idtx_palette,
 diff --git a/av1/encoder/ratectrl.c b/av1/encoder/ratectrl.c
 index e82a595808..fdf9788e0a 100644
 --- a/av1/encoder/ratectrl.c
@@ -304,3 +352,76 @@ index 4d14d01313..1e871481ab 100644
    // For keyframes in rtc: adjust the rc_bits_per_mb, to reduce overshoot.
    int rc_adjust_keyframe;
  
+diff --git a/av1/encoder/var_based_part.c b/av1/encoder/var_based_part.c
+index 23061f86fd..b42e672d78 100644
+--- a/av1/encoder/var_based_part.c
++++ b/av1/encoder/var_based_part.c
+@@ -1582,6 +1582,50 @@ static inline void evaluate_neighbour_mvs(AV1_COMP *cpi, MACROBLOCK *x,
+   }
+ }
+ 
++// Looks for a vector of the frame motion that predicts the superblock from
++// LAST well. Sets the block MV and the SADs when it finds one.
++static bool use_frame_motion_mv(const AV1_COMP *cpi, MACROBLOCK *x,
++                                unsigned int thresh_sad, unsigned int *y_sad,
++                                unsigned int *y_sad_zero) {
++  const AV1_COMMON *const cm = &cpi->common;
++  MACROBLOCKD *const xd = &x->e_mbd;
++  const FrameMotionInfo *const motion = &cpi->frame_motion;
++  if (!cpi->sf.rt_sf.moved_block_fast_path || motion->num_mvs == 0 ||
++      is_cur_buf_hbd(xd) || av1_get_scaled_ref_frame(cpi, LAST_FRAME) != NULL)
++    return false;
++
++  const BLOCK_SIZE sb_size = cm->seq_params->sb_size;
++  const int bw = block_size_wide[sb_size];
++  const int bh = block_size_high[sb_size];
++  const int x0 = xd->mi_col * MI_SIZE;
++  const int y0 = xd->mi_row * MI_SIZE;
++  const struct buf_2d *const src = &x->plane[AOM_PLANE_Y].src;
++  const struct buf_2d *const pre = &xd->plane[AOM_PLANE_Y].pre[0];
++  const aom_sad_fn_t sdf = cpi->ppi->fn_ptr[sb_size].sdf;
++  unsigned int sad_zero = UINT_MAX;
++  for (int i = 0; i < motion->num_mvs; ++i) {
++    const FULLPEL_MV mv = motion->mvs[i];
++    // The projection search finds motion along one axis only.
++    if (mv.row != 0 && mv.col != 0) continue;
++    if (x0 + mv.col < 0 || y0 + mv.row < 0 || x0 + mv.col + bw > cm->width ||
++        y0 + mv.row + bh > cm->height ||
++        !av1_is_fullmv_in_range(&x->mv_limits, mv))
++      continue;
++    if (sad_zero == UINT_MAX)
++      sad_zero = sdf(src->buf, src->stride, pre->buf, pre->stride);
++    const unsigned int sad =
++        sdf(src->buf, src->stride, get_buf_from_fullmv(pre, &mv), pre->stride);
++    if (sad < (sad_zero >> 3) && sad < thresh_sad &&
++        sad <= (unsigned int)(bw * bh)) {
++      xd->mi[0]->mv[0].as_mv = get_mv_from_fullmv(&mv);
++      *y_sad = sad;
++      *y_sad_zero = sad_zero;
++      return true;
++    }
++  }
++  return false;
++}
++
+ static void do_int_pro_motion_estimation(AV1_COMP *cpi, MACROBLOCK *x,
+                                          unsigned int *y_sad, int mi_row,
+                                          int mi_col, int source_sad_nonrd) {
+@@ -1611,10 +1655,13 @@ static void do_int_pro_motion_estimation(AV1_COMP *cpi, MACROBLOCK *x,
+   const unsigned int thresh_sad =
+       (cm->seq_params->sb_size == BLOCK_128X128) ? 50000 : 20000;
+   unsigned int y_sad_zero;
+-  *y_sad = av1_int_pro_motion_estimation(
+-      cpi, x, cm->seq_params->sb_size, mi_row, mi_col, &kZeroMv, &y_sad_zero,
+-      me_search_size_col, me_search_size_row, 1, large_search,
+-      large_search ? thresh_sad : 0);
++  if (!large_search ||
++      !use_frame_motion_mv(cpi, x, thresh_sad, y_sad, &y_sad_zero)) {
++    *y_sad = av1_int_pro_motion_estimation(
++        cpi, x, cm->seq_params->sb_size, mi_row, mi_col, &kZeroMv, &y_sad_zero,
++        me_search_size_col, me_search_size_row, 1, large_search,
++        large_search ? thresh_sad : 0);
++  }
+   // The logic below selects whether the motion estimated in the
+   // int_pro_motion() will be used in nonrd_pickmode.
+   if (large_search) {
