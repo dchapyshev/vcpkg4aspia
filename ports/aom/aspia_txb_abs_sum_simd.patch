@@ -1,0 +1,61 @@
+diff --git a/av1/encoder/encodetxb.c b/av1/encoder/encodetxb.c
+index 94a4ca6..8e8a1fb 100644
+--- a/av1/encoder/encodetxb.c
++++ b/av1/encoder/encodetxb.c
+@@ -1095,12 +1095,22 @@ static void record_txb_context_output(int plane, int block, int blk_row,
+   av1_txb_init_levels(qcoeff, width, height, levels);
+   update_tx_type_count(cpi, cm, xd, blk_row, blk_col, plane, tx_size,
+                        td->counts, 0 /*allow_update_cdf*/);
+-
+-  const bool do_coeff_scan = true;
+-#else
+-  const bool do_coeff_scan = cpi->mt_info.pack_bs_mt_enabled;
+ #endif
+ 
++  /* abs_sum_level is needed to decide the job scheduling order of
++   * pack bitstream multi-threading. This data is not needed if
++   * multi-threading is disabled. */
++  if (cpi->mt_info.pack_bs_mt_enabled) {
++    int abs_sum = 0;
++    if (eob > (seg_eob >> 4)) {
++      // The coefficients after eob are 0.
++      abs_sum = aom_satd(qcoeff, seg_eob);
++    } else {
++      for (int c = 0; c < eob; ++c) abs_sum += abs(qcoeff[scan[c]]);
++    }
++    td->abs_sum_level += abs_sum;
++  }
++
+   // record tx type usage
+   td->rd_counts.tx_type_used[tx_size][tx_type]++;
+ 
+@@ -1111,18 +1121,11 @@ static void record_txb_context_output(int plane, int block, int blk_row,
+ 
+   DECLARE_ALIGNED(16, int8_t, coeff_contexts[MAX_TX_SQUARE]);
+   av1_get_nz_map_contexts(levels, scan, eob, tx_size, tx_class, coeff_contexts);
+-#endif
+ 
+-  for (int c = eob - 1; (c >= 0) && do_coeff_scan; --c) {
++  for (int c = eob - 1; c >= 0; --c) {
+     const int pos = scan[c];
+     const tran_low_t v = qcoeff[pos];
+     const tran_low_t level = abs(v);
+-    /* abs_sum_level is needed to decide the job scheduling order of
+-     * pack bitstream multi-threading. This data is not needed if
+-     * multi-threading is disabled. */
+-    if (cpi->mt_info.pack_bs_mt_enabled) td->abs_sum_level += level;
+-
+-#if CONFIG_ENTROPY_STATS
+     const int coeff_ctx = coeff_contexts[pos];
+     if (c == eob - 1) {
+       assert(coeff_ctx < 4);
+@@ -1147,8 +1150,8 @@ static void record_txb_context_output(int plane, int block, int blk_row,
+         if (k < BR_CDF_SIZE - 1) break;
+       }
+     }
+-#endif
+   }
++#endif  // CONFIG_ENTROPY_STATS
+   // Update the context needed to code the DC sign (if applicable)
+   if (qcoeff[0] != 0) {
+     const int dc_sign_ctx = txb_ctx.dc_sign_ctx;

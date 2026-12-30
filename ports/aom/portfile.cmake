@@ -26,6 +26,7 @@ vcpkg_from_git(
         aspia_vector_match_simd.patch
         aspia_vector_sad_below_avx2.patch
         aspia_palette_indices_avx2.patch
+        aspia_txb_abs_sum_simd.patch
         # ASPIA END
 )
 
