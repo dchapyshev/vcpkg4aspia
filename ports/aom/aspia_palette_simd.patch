@@ -1,8 +1,8 @@
 diff --git a/av1/av1.cmake b/av1/av1.cmake
-index 5f6e6b5..29b1d24 100644
+index bf5e0ab..5ba31f9 100644
 --- a/av1/av1.cmake
 +++ b/av1/av1.cmake
-@@ -301,6 +301,7 @@ list(APPEND AOM_AV1_COMMON_INTRIN_SSSE3
+@@ -299,6 +299,7 @@
              "${AOM_ROOT}/av1/common/x86/av1_inv_txfm_ssse3.h"
              "${AOM_ROOT}/av1/common/x86/cfl_ssse3.c"
              "${AOM_ROOT}/av1/common/x86/jnt_convolve_ssse3.c"
@@ -10,30 +10,30 @@ index 5f6e6b5..29b1d24 100644
              "${AOM_ROOT}/av1/common/x86/resize_ssse3.c")
  
  # Fallbacks to support Valgrind on 32-bit x86
-@@ -353,6 +354,7 @@ list(APPEND AOM_AV1_ENCODER_INTRIN_SSE2
-             "${AOM_ROOT}/av1/encoder/x86/av1_fwd_txfm_sse2.h"
-             "${AOM_ROOT}/av1/encoder/x86/av1_k_means_sse2.c"
-             "${AOM_ROOT}/av1/encoder/x86/av1_quantize_sse2.c"
-+            "${AOM_ROOT}/av1/encoder/x86/palette_context_sse2.c"
-             "${AOM_ROOT}/av1/encoder/x86/encodetxb_sse2.c"
+@@ -355,6 +356,7 @@
              "${AOM_ROOT}/av1/encoder/x86/error_intrin_sse2.c"
              "${AOM_ROOT}/av1/encoder/x86/intra_mode_search_sse2.c"
-@@ -432,6 +434,7 @@ list(APPEND AOM_AV1_ENCODER_INTRIN_NEON
-             "${AOM_ROOT}/av1/encoder/arm/av1_error_neon.c"
-             "${AOM_ROOT}/av1/encoder/arm/av1_fwd_txfm2d_neon.c"
-             "${AOM_ROOT}/av1/encoder/arm/av1_k_means_neon.c"
+             "${AOM_ROOT}/av1/encoder/x86/model_rd_sse2.c"
++            "${AOM_ROOT}/av1/encoder/x86/palette_context_sse2.c"
+             "${AOM_ROOT}/av1/encoder/x86/reconinter_enc_sse2.c"
+             "${AOM_ROOT}/av1/encoder/x86/temporal_filter_sse2.c"
+             "${AOM_ROOT}/av1/encoder/x86/tx_search_sse2.c"
+@@ -437,6 +439,7 @@
+             "${AOM_ROOT}/av1/encoder/arm/intra_mode_search_neon.c"
+             "${AOM_ROOT}/av1/encoder/arm/mcomp_neon.c"
+             "${AOM_ROOT}/av1/encoder/arm/nonrd_opt_neon.c"
 +            "${AOM_ROOT}/av1/encoder/arm/palette_context_neon.c"
-             "${AOM_ROOT}/av1/encoder/arm/cnn_neon.c"
-             "${AOM_ROOT}/av1/encoder/arm/encodetxb_neon.c"
-             "${AOM_ROOT}/av1/encoder/arm/highbd_fwd_txfm_neon.c"
-@@ -477,6 +480,7 @@ list(APPEND AOM_AV1_COMMON_INTRIN_NEON
-             "${AOM_ROOT}/av1/common/arm/blend_a64_vmask_neon.c"
-             "${AOM_ROOT}/av1/common/arm/cdef_block_neon.c"
-             "${AOM_ROOT}/av1/common/arm/cfl_neon.c"
-+            "${AOM_ROOT}/av1/common/arm/palette_predictor_neon.c"
-             "${AOM_ROOT}/av1/common/arm/compound_convolve_neon.c"
+             "${AOM_ROOT}/av1/encoder/arm/pickrst_neon.c"
+             "${AOM_ROOT}/av1/encoder/arm/pickrst_neon.h"
+             "${AOM_ROOT}/av1/encoder/arm/quantize_neon.c"
+@@ -479,6 +482,7 @@
              "${AOM_ROOT}/av1/common/arm/convolve_neon.c"
              "${AOM_ROOT}/av1/common/arm/convolve_neon.h"
+             "${AOM_ROOT}/av1/common/arm/highbd_inv_txfm_neon.c"
++            "${AOM_ROOT}/av1/common/arm/palette_predictor_neon.c"
+             "${AOM_ROOT}/av1/common/arm/reconinter_neon.c"
+             "${AOM_ROOT}/av1/common/arm/reconintra_neon.c"
+             "${AOM_ROOT}/av1/common/arm/resize_neon.c"
 diff --git a/av1/common/arm/palette_predictor_neon.c b/av1/common/arm/palette_predictor_neon.c
 new file mode 100644
 index 0000000..0661f22
@@ -101,20 +101,21 @@ index 0000000..0661f22
 +  }
 +}
 diff --git a/av1/common/av1_rtcd_defs.pl b/av1/common/av1_rtcd_defs.pl
-index 5324158..a65e8f5 100644
+index 5324158..2b76f8f 100644
 --- a/av1/common/av1_rtcd_defs.pl
 +++ b/av1/common/av1_rtcd_defs.pl
-@@ -141,6 +141,9 @@ if ((aom_config("CONFIG_REALTIME_ONLY") ne "yes") || (aom_config("CONFIG_AV1_DEC
- }
+@@ -148,6 +148,10 @@
+ add_proto qw/void av1_dr_prediction_z3/, "uint8_t *dst, ptrdiff_t stride, int bw, int bh, const uint8_t *above, const uint8_t *left, int upsample_left, int dx, int dy";
+ specialize qw/av1_dr_prediction_z3 sse4_1 avx2 neon/;
  
- # directional intra predictor functions
++# Palette predictor functions
 +add_proto qw/void av1_palette_predictor/, "uint8_t *dst, ptrdiff_t dst_stride, const uint8_t *map, ptrdiff_t map_stride, const uint16_t *palette, int width, int height";
 +specialize qw/av1_palette_predictor ssse3 neon/;
 +
- add_proto qw/void av1_dr_prediction_z1/, "uint8_t *dst, ptrdiff_t stride, int bw, int bh, const uint8_t *above, const uint8_t *left, int upsample_above, int dx, int dy";
- specialize qw/av1_dr_prediction_z1 sse4_1 avx2 neon/;
- add_proto qw/void av1_dr_prediction_z2/, "uint8_t *dst, ptrdiff_t stride, int bw, int bh, const uint8_t *above, const uint8_t *left, int upsample_above, int upsample_left, int dx, int dy";
-@@ -515,6 +518,9 @@ if (aom_config("CONFIG_AV1_ENCODER") eq "yes") {
+ # FILTER_INTRA predictor functions
+ add_proto qw/void av1_filter_intra_predictor/, "uint8_t *dst, ptrdiff_t stride, TX_SIZE tx_size, const uint8_t *above, const uint8_t *left, int mode";
+ specialize qw/av1_filter_intra_predictor sse4_1 neon neon_i8mm/;
+@@ -515,6 +519,9 @@
  
    add_proto qw/void av1_quantize_b/, "const tran_low_t *coeff_ptr, intptr_t n_coeffs, const int16_t *zbin_ptr, const int16_t *round_ptr, const int16_t *quant_ptr, const int16_t *quant_shift_ptr, tran_low_t *qcoeff_ptr, tran_low_t *dqcoeff_ptr, const int16_t *dequant_ptr, uint16_t *eob_ptr, const int16_t *scan, const int16_t *iscan, const qm_val_t * qm_ptr, const qm_val_t * iqm_ptr, int log_scale";
  
@@ -125,13 +126,13 @@ index 5324158..a65e8f5 100644
    specialize qw/av1_calc_indices_dim1 sse2 avx2 neon/;
  
 diff --git a/av1/common/reconintra.c b/av1/common/reconintra.c
-index 9400afd..b575183 100644
+index 9400afd..966e2d8 100644
 --- a/av1/common/reconintra.c
 +++ b/av1/common/reconintra.c
-@@ -2525,6 +2525,16 @@ static AOM_NOINLINE void highbd_build_non_directional_intra_predictors(
+@@ -2524,6 +2524,16 @@
+ }
  #endif  // CONFIG_AV1_HIGHBITDEPTH
  
- // Out-of-line rare palette path to keep the intra facade stackless.
 +void av1_palette_predictor_c(uint8_t *dst, ptrdiff_t dst_stride,
 +                             const uint8_t *map, ptrdiff_t map_stride,
 +                             const uint16_t *palette, int width, int height) {
@@ -142,10 +143,10 @@ index 9400afd..b575183 100644
 +  }
 +}
 +
+ // Out-of-line rare palette path to keep the intra facade stackless.
  static AOM_NOINLINE void predict_palette_block(const MACROBLOCKD *xd, int wpx,
                                                 uint8_t *dst, int dst_stride,
-                                                int plane, int txwpx, int txhpx,
-@@ -2554,16 +2564,7 @@ static AOM_NOINLINE void predict_palette_block(const MACROBLOCKD *xd, int wpx,
+@@ -2554,16 +2564,7 @@
  #else
    (void)is_hbd;
  #endif  // CONFIG_AV1_HIGHBITDEPTH
@@ -340,7 +341,7 @@ index 0000000..8b46594
 +  out[0] = (cur[0] == above[0]) ? 0 : cur[0] + (above[0] > cur[0]);
 +}
 diff --git a/av1/encoder/tokenize.c b/av1/encoder/tokenize.c
-index a282d26..71a7c05 100644
+index a282d26..65451ae 100644
 --- a/av1/encoder/tokenize.c
 +++ b/av1/encoder/tokenize.c
 @@ -14,6 +14,8 @@
@@ -395,7 +396,7 @@ index a282d26..71a7c05 100644
  }
  
  // Closed-form palette color index context and remapped symbol index for an
-@@ -102,25 +74,17 @@ static inline int palette_color_index_context_interior(uint8_t n0, uint8_t n1,
+@@ -102,25 +74,17 @@
    return 1;
  }
  
@@ -431,13 +432,13 @@ index a282d26..71a7c05 100644
  }
  
  static void cost_and_tokenize_map(Av1ColorMapParam *param, TokenExtra **t,
-@@ -137,16 +101,31 @@ static void cost_and_tokenize_map(Av1ColorMapParam *param, TokenExtra **t,
+@@ -137,16 +101,31 @@
    (void)plane;
    (void)counts;
  
 +  uint8_t contexts[64 * 64];
 +  const int stride = 64;
-+  assert(rows <= 64 && cols <= 64);
++  assert(rows >= 4 && rows <= 64 && cols >= 4 && cols <= 64);
 +  for (int c = 1; c < cols; ++c) {
 +    contexts[c] = palette_color_index_edge(color_map[c - 1], color_map[c]);
 +  }
@@ -472,7 +473,7 @@ index a282d26..71a7c05 100644
        if (allow_update_cdf)
          update_cdf(map_cdf[palette_size_idx][color_ctx], color_new_idx, n);
  #if CONFIG_ENTROPY_STATS
-@@ -160,6 +139,7 @@ static void cost_and_tokenize_map(Av1ColorMapParam *param, TokenExtra **t,
+@@ -160,6 +139,7 @@
  #endif
      }
    }
@@ -480,7 +481,7 @@ index a282d26..71a7c05 100644
  }
  
  static void get_palette_params(const MACROBLOCK *const x, int plane,
-@@ -224,18 +204,10 @@ int av1_cost_color_map(const MACROBLOCK *const x, int plane, BLOCK_SIZE bsize,
+@@ -224,18 +204,10 @@
    const uint8_t *above = color_map;
    for (int r = 1; r < rows; ++r) {
      const uint8_t *const row = above + stride;
