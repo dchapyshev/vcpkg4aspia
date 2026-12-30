@@ -37,10 +37,10 @@ index d4aaa53609..49e6d3caa9 100644
     * It is only used for CBR mode.
 diff --git a/av1/encoder/frame_motion.c b/av1/encoder/frame_motion.c
 new file mode 100644
-index 0000000000..2aeac96aee
+index 0000000000..0867780272
 --- /dev/null
 +++ b/av1/encoder/frame_motion.c
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,320 @@
 +/*
 + * Copyright (c) 2026, Alliance for Open Media. All rights reserved.
 + *
@@ -55,6 +55,7 @@ index 0000000000..2aeac96aee
 +#include <limits.h>
 +#include <stdbool.h>
 +#include <stdint.h>
++#include <stdlib.h>
 +#include <string.h>
 +
 +#include "config/aom_dsp_rtcd.h"
@@ -186,6 +187,8 @@ index 0000000000..2aeac96aee
 +
 +  FULLPEL_MV best_mv = kZeroFullMv;
 +  unsigned int best_sad = UINT_MAX;
++  int first_row = 0;
++  int first_col = 0;
 +  for (int i = 0; i < num_first; ++i) {
 +    int second[2];
 +    int second_vars[2];
@@ -216,6 +219,10 @@ index 0000000000..2aeac96aee
 +    }
 +    for (int r = row - 1; r <= row + 1; ++r) {
 +      for (int c = col - 1; c <= col + 1; ++c) {
++        // The first pairing already measured this vector.
++        if (i > 0 && abs(r - first_row) <= 1 && abs(c - first_col) <= 1) {
++          continue;
++        }
 +        const FULLPEL_MV mv = { (int16_t)r, (int16_t)c };
 +        const unsigned int sad = block_sad(cpi, src, last_src, x, y, mv);
 +        if (sad < best_sad) {
@@ -224,6 +231,8 @@ index 0000000000..2aeac96aee
 +        }
 +      }
 +    }
++    first_row = row;
++    first_col = col;
 +  }
 +  return best_mv;
 +}
