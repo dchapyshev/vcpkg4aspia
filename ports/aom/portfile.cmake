@@ -17,6 +17,10 @@ vcpkg_from_git(
         aspia_rtc_mode_cost_update.patch # https://aomedia-review.googlesource.com/c/aom/+/227141
         aspia_palette_simd.patch # https://aomedia-review.googlesource.com/c/aom/+/227342
         aspia_rtc_exact_uv_intra.patch # https://aomedia-review.googlesource.com/c/aom/+/227341
+        aspia_tile_pack_params.patch # https://aomedia-review.googlesource.com/c/aom/+/227361
+        aspia_tx_mode_cdef_pick.patch # https://aomedia-review.googlesource.com/c/aom/+/227362
+        aspia_rtc_pack_tiles_early.patch # https://aomedia-review.googlesource.com/c/aom/+/227363
+        aspia_rtc_highbd_block_yrd.patch # https://aomedia-review.googlesource.com/c/aom/+/221902
         # These changes are ours. They add SIMD code, and they do not change the encoded video.
         aspia_cdf_update_simd.patch
         aspia_vector_match_simd.patch

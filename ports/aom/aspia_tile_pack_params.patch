@@ -1,0 +1,394 @@
+diff --git a/av1/common/av1_common_int.h b/av1/common/av1_common_int.h
+index 5797814..f160f67 100644
+--- a/av1/common/av1_common_int.h
++++ b/av1/common/av1_common_int.h
+@@ -1568,10 +1568,10 @@ static inline int partition_cdf_length(BLOCK_SIZE bsize) {
+     return EXT_PARTITION_TYPES;
+ }
+ 
+-static inline void av1_zero_above_context(AV1_COMMON *const cm,
+-                                          const MACROBLOCKD *xd,
+-                                          int mi_col_start, int mi_col_end,
+-                                          const int tile_row) {
++static inline void av1_zero_above_context_buf(
++    const AV1_COMMON *const cm, CommonContexts *const above_contexts,
++    const MACROBLOCKD *xd, int mi_col_start, int mi_col_end,
++    const int tile_row) {
+   const SequenceHeader *const seq_params = cm->seq_params;
+   const int num_planes = av1_num_planes(cm);
+   const int width = mi_col_end - mi_col_start;
+@@ -1581,7 +1581,6 @@ static inline void av1_zero_above_context(AV1_COMMON *const cm,
+   const int width_y = aligned_width;
+   const int offset_uv = offset_y >> seq_params->subsampling_x;
+   const int width_uv = width_y >> seq_params->subsampling_x;
+-  CommonContexts *const above_contexts = &cm->above_contexts;
+ 
+   av1_zero_array(above_contexts->entropy[0][tile_row] + offset_y, width_y);
+   if (num_planes > 1) {
+@@ -1604,6 +1603,14 @@ static inline void av1_zero_above_context(AV1_COMMON *const cm,
+          tx_size_wide[TX_SIZES_LARGEST], aligned_width * sizeof(TXFM_CONTEXT));
+ }
+ 
++static inline void av1_zero_above_context(AV1_COMMON *const cm,
++                                          const MACROBLOCKD *xd,
++                                          int mi_col_start, int mi_col_end,
++                                          const int tile_row) {
++  av1_zero_above_context_buf(cm, &cm->above_contexts, xd, mi_col_start,
++                             mi_col_end, tile_row);
++}
++
+ static inline void av1_zero_left_context(MACROBLOCKD *const xd) {
+   av1_zero(xd->left_entropy_context);
+   av1_zero(xd->left_partition_context);
+diff --git a/av1/common/pred_common.h b/av1/common/pred_common.h
+index b5d1448..88124ca 100644
+--- a/av1/common/pred_common.h
++++ b/av1/common/pred_common.h
+@@ -45,18 +45,15 @@ static inline uint8_t get_segment_id(
+   return segment_id;
+ }
+ 
+-static inline uint8_t av1_get_spatial_seg_pred(const AV1_COMMON *const cm,
+-                                               const MACROBLOCKD *const xd,
+-                                               int *cdf_index,
+-                                               int skip_over4x4) {
++static inline uint8_t av1_get_spatial_seg_pred_from_map(
++    const CommonModeInfoParams *const mi_params, const uint8_t *seg_map,
++    const MACROBLOCKD *const xd, int *cdf_index, int skip_over4x4) {
+   const int step_size = skip_over4x4 ? 2 : 1;
+   uint8_t prev_ul = UINT8_MAX;  // top left segment_id
+   uint8_t prev_l = UINT8_MAX;   // left segment_id
+   uint8_t prev_u = UINT8_MAX;   // top segment_id
+   const int mi_row = xd->mi_row;
+   const int mi_col = xd->mi_col;
+-  const CommonModeInfoParams *const mi_params = &cm->mi_params;
+-  const uint8_t *seg_map = cm->cur_frame->seg_map;
+   if ((xd->up_available) && (xd->left_available)) {
+     prev_ul = get_segment_id(mi_params, seg_map, BLOCK_4X4, mi_row - step_size,
+                              mi_col - step_size);
+@@ -90,6 +87,14 @@ static inline uint8_t av1_get_spatial_seg_pred(const AV1_COMMON *const cm,
+   return (prev_ul == prev_u) ? prev_u : prev_l;
+ }
+ 
++static inline uint8_t av1_get_spatial_seg_pred(const AV1_COMMON *const cm,
++                                               const MACROBLOCKD *const xd,
++                                               int *cdf_index,
++                                               int skip_over4x4) {
++  return av1_get_spatial_seg_pred_from_map(
++      &cm->mi_params, cm->cur_frame->seg_map, xd, cdf_index, skip_over4x4);
++}
++
+ static inline uint8_t av1_get_pred_context_seg_id(const MACROBLOCKD *xd) {
+   const MB_MODE_INFO *const above_mi = xd->above_mbmi;
+   const MB_MODE_INFO *const left_mi = xd->left_mbmi;
+diff --git a/av1/encoder/bitstream.c b/av1/encoder/bitstream.c
+index 384b5e3..25ab476 100644
+--- a/av1/encoder/bitstream.c
++++ b/av1/encoder/bitstream.c
+@@ -458,16 +458,17 @@ int av1_neg_interleave(int x, int ref, int max) {
+ 
+ static inline void write_segment_id(AV1_COMP *cpi, MACROBLOCKD *const xd,
+                                     const MB_MODE_INFO *const mbmi,
+-                                    aom_writer *w,
+-                                    const struct segmentation *seg,
++                                    aom_writer *w, const TilePackParams *pack,
+                                     struct segmentation_probs *segp,
+                                     int skip_txfm) {
++  AV1_COMMON *const cm = &cpi->common;
++  const struct segmentation *const seg = &cm->seg;
+   if (!seg->enabled || !seg->update_map) return;
+ 
+-  AV1_COMMON *const cm = &cpi->common;
+   int cdf_num;
+-  const uint8_t pred = av1_get_spatial_seg_pred(
+-      cm, xd, &cdf_num, cpi->cyclic_refresh->skip_over4x4);
++  const uint8_t pred = av1_get_spatial_seg_pred_from_map(
++      &cm->mi_params, pack->seg_map, xd, &cdf_num,
++      cpi->cyclic_refresh->skip_over4x4);
+   const int mi_row = xd->mi_row;
+   const int mi_col = xd->mi_col;
+ 
+@@ -477,8 +478,8 @@ static inline void write_segment_id(AV1_COMP *cpi, MACROBLOCKD *const xd,
+     // changing from lossless to lossy.
+     assert(is_inter_block(mbmi) || !cpi->enc_seg.has_lossless_segment);
+ 
+-    set_spatial_segment_id(&cm->mi_params, cm->cur_frame->seg_map, mbmi->bsize,
+-                           mi_row, mi_col, pred);
++    set_spatial_segment_id(&cm->mi_params, pack->seg_map, mbmi->bsize, mi_row,
++                           mi_col, pred);
+     set_spatial_segment_id(&cm->mi_params, cpi->enc_seg.map, mbmi->bsize,
+                            mi_row, mi_col, pred);
+     /* mbmi is read only but we need to update segment_id */
+@@ -490,8 +491,8 @@ static inline void write_segment_id(AV1_COMP *cpi, MACROBLOCKD *const xd,
+       av1_neg_interleave(mbmi->segment_id, pred, seg->last_active_segid + 1);
+   aom_cdf_prob *pred_cdf = segp->spatial_pred_seg_cdf[cdf_num];
+   aom_write_symbol(w, coded_id, pred_cdf, MAX_SEGMENTS);
+-  set_spatial_segment_id(&cm->mi_params, cm->cur_frame->seg_map, mbmi->bsize,
+-                         mi_row, mi_col, mbmi->segment_id);
++  set_spatial_segment_id(&cm->mi_params, pack->seg_map, mbmi->bsize, mi_row,
++                         mi_col, mbmi->segment_id);
+ }
+ 
+ #define WRITE_REF_BIT(bname, pname) \
+@@ -629,15 +630,16 @@ static inline void write_mb_interp_filter(AV1_COMMON *const cm, ThreadData *td,
+   const MACROBLOCKD *xd = &td->mb.e_mbd;
+   const MB_MODE_INFO *const mbmi = xd->mi[0];
+   FRAME_CONTEXT *ec_ctx = xd->tile_ctx;
++  const InterpFilter interp_filter = td->pack_params->interp_filter;
+ 
+   if (!av1_is_interp_needed(xd)) {
+-    int_interpfilters filters = av1_broadcast_interp_filter(
+-        av1_unswitchable_filter(cm->features.interp_filter));
++    int_interpfilters filters =
++        av1_broadcast_interp_filter(av1_unswitchable_filter(interp_filter));
+     assert(mbmi->interp_filters.as_int == filters.as_int);
+     (void)filters;
+     return;
+   }
+-  if (cm->features.interp_filter == SWITCHABLE) {
++  if (interp_filter == SWITCHABLE) {
+     int dir;
+     for (dir = 0; dir < 2; ++dir) {
+       const int ctx = av1_get_pred_context_switchable_interp(xd, dir);
+@@ -880,7 +882,7 @@ static inline void write_cfl_alphas(FRAME_CONTEXT *const ec_ctx, uint8_t idx,
+ }
+ 
+ static inline void write_cdef(AV1_COMMON *cm, MACROBLOCKD *const xd,
+-                              aom_writer *w, int skip) {
++                              aom_writer *w, int skip, int cdef_bits) {
+   if (cm->features.coded_lossless || cm->features.allow_intrabc) return;
+ 
+   // At the start of a superblock, mark that we haven't yet written CDEF
+@@ -914,18 +916,19 @@ static inline void write_cdef(AV1_COMMON *cm, MACROBLOCKD *const xd,
+         get_mi_grid_idx(mi_params, xd->mi_row & first_block_mask,
+                         xd->mi_col & first_block_mask);
+     const MB_MODE_INFO *const mbmi = mi_params->mi_grid_base[grid_idx];
+-    aom_write_literal(w, mbmi->cdef_strength, cm->cdef_info.cdef_bits);
++    aom_write_literal(w, mbmi->cdef_strength, cdef_bits);
+     xd->cdef_transmitted[index] = true;
+   }
+ }
+ 
+ static inline void write_inter_segment_id(AV1_COMP *cpi, MACROBLOCKD *const xd,
+                                           aom_writer *w,
+-                                          const struct segmentation *const seg,
++                                          const TilePackParams *pack,
+                                           struct segmentation_probs *const segp,
+                                           int skip, int preskip) {
+   MB_MODE_INFO *const mbmi = xd->mi[0];
+   AV1_COMMON *const cm = &cpi->common;
++  const struct segmentation *const seg = &cm->seg;
+   const int mi_row = xd->mi_row;
+   const int mi_col = xd->mi_col;
+ 
+@@ -935,7 +938,7 @@ static inline void write_inter_segment_id(AV1_COMP *cpi, MACROBLOCKD *const xd,
+     } else {
+       if (seg->segid_preskip) return;
+       if (skip) {
+-        write_segment_id(cpi, xd, mbmi, w, seg, segp, 1);
++        write_segment_id(cpi, xd, mbmi, w, pack, segp, 1);
+         if (seg->temporal_update) mbmi->seg_id_predicted = 0;
+         return;
+       }
+@@ -945,14 +948,14 @@ static inline void write_inter_segment_id(AV1_COMP *cpi, MACROBLOCKD *const xd,
+       aom_cdf_prob *pred_cdf = av1_get_pred_cdf_seg_id(segp, xd);
+       aom_write_symbol(w, pred_flag, pred_cdf, 2);
+       if (!pred_flag) {
+-        write_segment_id(cpi, xd, mbmi, w, seg, segp, 0);
++        write_segment_id(cpi, xd, mbmi, w, pack, segp, 0);
+       }
+       if (pred_flag) {
+-        set_spatial_segment_id(&cm->mi_params, cm->cur_frame->seg_map,
+-                               mbmi->bsize, mi_row, mi_col, mbmi->segment_id);
++        set_spatial_segment_id(&cm->mi_params, pack->seg_map, mbmi->bsize,
++                               mi_row, mi_col, mbmi->segment_id);
+       }
+     } else {
+-      write_segment_id(cpi, xd, mbmi, w, seg, segp, 0);
++      write_segment_id(cpi, xd, mbmi, w, pack, segp, 0);
+     }
+   }
+ }
+@@ -1098,6 +1101,7 @@ static inline void pack_inter_mode_mvs(AV1_COMP *cpi, ThreadData *const td,
+   MACROBLOCKD *const xd = &x->e_mbd;
+   FRAME_CONTEXT *ec_ctx = xd->tile_ctx;
+   const struct segmentation *const seg = &cm->seg;
++  const TilePackParams *const pack = td->pack_params;
+   struct segmentation_probs *const segp = &ec_ctx->seg;
+   const MB_MODE_INFO *const mbmi = xd->mi[0];
+   const MB_MODE_INFO_EXT_FRAME *const mbmi_ext_frame = x->mbmi_ext_frame;
+@@ -1109,7 +1113,7 @@ static inline void pack_inter_mode_mvs(AV1_COMP *cpi, ThreadData *const td,
+   const int is_compound = has_second_ref(mbmi);
+   int ref;
+ 
+-  write_inter_segment_id(cpi, xd, w, seg, segp, 0, 1);
++  write_inter_segment_id(cpi, xd, w, pack, segp, 0, 1);
+ 
+   write_skip_mode(cm, xd, segment_id, mbmi, w);
+ 
+@@ -1117,9 +1121,9 @@ static inline void pack_inter_mode_mvs(AV1_COMP *cpi, ThreadData *const td,
+   const int skip =
+       mbmi->skip_mode ? 1 : write_skip(cm, xd, segment_id, mbmi, w);
+ 
+-  write_inter_segment_id(cpi, xd, w, seg, segp, skip, 0);
++  write_inter_segment_id(cpi, xd, w, pack, segp, skip, 0);
+ 
+-  write_cdef(cm, xd, w, skip);
++  write_cdef(cm, xd, w, skip, pack->cdef_bits);
+ 
+   write_delta_q_params(cm, xd, skip, w);
+ 
+@@ -1268,7 +1272,8 @@ static inline void write_intrabc_info(
+ 
+ static inline void write_mb_modes_kf(
+     AV1_COMP *cpi, MACROBLOCKD *xd,
+-    const MB_MODE_INFO_EXT_FRAME *mbmi_ext_frame, aom_writer *w) {
++    const MB_MODE_INFO_EXT_FRAME *mbmi_ext_frame, const TilePackParams *pack,
++    aom_writer *w) {
+   AV1_COMMON *const cm = &cpi->common;
+   FRAME_CONTEXT *ec_ctx = xd->tile_ctx;
+   const struct segmentation *const seg = &cm->seg;
+@@ -1276,14 +1281,14 @@ static inline void write_mb_modes_kf(
+   const MB_MODE_INFO *const mbmi = xd->mi[0];
+ 
+   if (seg->segid_preskip && seg->update_map)
+-    write_segment_id(cpi, xd, mbmi, w, seg, segp, 0);
++    write_segment_id(cpi, xd, mbmi, w, pack, segp, 0);
+ 
+   const int skip = write_skip(cm, xd, mbmi->segment_id, mbmi, w);
+ 
+   if (!seg->segid_preskip && seg->update_map)
+-    write_segment_id(cpi, xd, mbmi, w, seg, segp, skip);
++    write_segment_id(cpi, xd, mbmi, w, pack, segp, skip);
+ 
+-  write_cdef(cm, xd, w, skip);
++  write_cdef(cm, xd, w, skip, pack->cdef_bits);
+ 
+   write_delta_q_params(cm, xd, skip, w);
+ 
+@@ -1379,7 +1384,7 @@ static inline void write_mbmi_b(AV1_COMP *cpi, ThreadData *const td,
+   MB_MODE_INFO *m = xd->mi[0];
+ 
+   if (frame_is_intra_only(cm)) {
+-    write_mb_modes_kf(cpi, xd, td->mb.mbmi_ext_frame, w);
++    write_mb_modes_kf(cpi, xd, td->mb.mbmi_ext_frame, td->pack_params, w);
+   } else {
+     // has_subpel_mv_component needs the ref frame buffers set up to look
+     // up if they are scaled. has_subpel_mv_component is in turn needed by
+@@ -1511,7 +1516,8 @@ static inline void write_modes_b(AV1_COMP *cpi, ThreadData *const td,
+   set_mi_row_col(xd, tile, mi_row, bh, mi_col, bw, mi_params->mi_rows,
+                  mi_params->mi_cols);
+ 
+-  xd->above_txfm_context = cm->above_contexts.txfm[tile->tile_row] + mi_col;
++  xd->above_txfm_context =
++      td->pack_params->above_contexts->txfm[tile->tile_row] + mi_col;
+   xd->left_txfm_context =
+       xd->left_txfm_context_buffer + (mi_row & MAX_MIB_MASK);
+ 
+@@ -1539,8 +1545,9 @@ static inline void write_modes_b(AV1_COMP *cpi, ThreadData *const td,
+   const int is_inter_tx = is_inter_block(mbmi);
+   const int skip_txfm = mbmi->skip_txfm;
+   const uint8_t segment_id = mbmi->segment_id;
+-  if (cm->features.tx_mode == TX_MODE_SELECT && block_signals_txsize(bsize) &&
+-      !(is_inter_tx && skip_txfm) && !xd->lossless[segment_id]) {
++  if (td->pack_params->tx_mode == TX_MODE_SELECT &&
++      block_signals_txsize(bsize) && !(is_inter_tx && skip_txfm) &&
++      !xd->lossless[segment_id]) {
+     if (is_inter_tx) {  // This implies skip flag is 0.
+       const TX_SIZE max_tx_size = get_vartx_max_txsize(xd, bsize, 0);
+       const int txbh = tx_size_high_unit[max_tx_size];
+@@ -1730,6 +1737,35 @@ static inline void get_token_pointers(const TokenInfo *token_info,
+       *tok + token_info->tplist[tile_row][tile_col][sb_row_in_tile].count;
+ }
+ 
++static inline void init_tile_pack_params(AV1_COMMON *const cm,
++                                         TilePackParams *const pack) {
++  pack->seg_map = cm->cur_frame->seg_map;
++  pack->above_contexts = &cm->above_contexts;
++  pack->tx_mode = cm->features.tx_mode;
++  pack->interp_filter = cm->features.interp_filter;
++  pack->cdef_bits = cm->cdef_info.cdef_bits;
++}
++
++// Resets the contexts that carry over between the superblocks of a tile.
++static inline void start_tile_pack(const AV1_COMMON *const cm,
++                                   ThreadData *const td,
++                                   const TileInfo *const tile) {
++  MACROBLOCKD *const xd = &td->mb.e_mbd;
++  CommonContexts *const above_contexts = td->pack_params->above_contexts;
++  const int num_planes = av1_num_planes(cm);
++
++  av1_zero_above_context_buf(cm, above_contexts, xd, tile->mi_col_start,
++                             tile->mi_col_end, tile->tile_row);
++  av1_init_above_context(above_contexts, num_planes, tile->tile_row, xd);
++
++  if (cm->delta_q_info.delta_q_present_flag) {
++    xd->current_base_qindex = cm->quant_params.base_qindex;
++    if (cm->delta_q_info.delta_lf_present_flag) {
++      av1_reset_loop_filter_delta(xd, num_planes);
++    }
++  }
++}
++
+ static inline void write_modes(AV1_COMP *const cpi, ThreadData *const td,
+                                const TileInfo *const tile, aom_writer *const w,
+                                int tile_row, int tile_col) {
+@@ -1739,17 +1775,11 @@ static inline void write_modes(AV1_COMP *const cpi, ThreadData *const td,
+   const int mi_row_end = tile->mi_row_end;
+   const int mi_col_start = tile->mi_col_start;
+   const int mi_col_end = tile->mi_col_end;
+-  const int num_planes = av1_num_planes(cm);
+-
+-  av1_zero_above_context(cm, xd, mi_col_start, mi_col_end, tile->tile_row);
+-  av1_init_above_context(&cm->above_contexts, num_planes, tile->tile_row, xd);
+ 
+-  if (cpi->common.delta_q_info.delta_q_present_flag) {
+-    xd->current_base_qindex = cpi->common.quant_params.base_qindex;
+-    if (cpi->common.delta_q_info.delta_lf_present_flag) {
+-      av1_reset_loop_filter_delta(xd, num_planes);
+-    }
+-  }
++  TilePackParams pack_params;
++  init_tile_pack_params(cm, &pack_params);
++  td->pack_params = &pack_params;
++  start_tile_pack(cm, td, tile);
+ 
+   for (int mi_row = mi_row_start; mi_row < mi_row_end;
+        mi_row += cm->seq_params->mib_size) {
+@@ -1772,6 +1802,7 @@ static inline void write_modes(AV1_COMP *const cpi, ThreadData *const td,
+     }
+     assert(tok == tok_end);
+   }
++  td->pack_params = NULL;
+ }
+ 
+ static inline void encode_restoration_mode(AV1_COMMON *cm,
+diff --git a/av1/encoder/encoder.h b/av1/encoder/encoder.h
+index e8dfeb4..72cc7cb 100644
+--- a/av1/encoder/encoder.h
++++ b/av1/encoder/encoder.h
+@@ -1478,6 +1478,15 @@ typedef struct RD_COUNTS {
+   uint64_t seg_tmp_pred_cost[2];
+ } RD_COUNTS;
+ 
++// Frame values that tile packing reads.
++typedef struct TilePackParams {
++  uint8_t *seg_map;
++  CommonContexts *above_contexts;
++  TX_MODE tx_mode;
++  InterpFilter interp_filter;
++  int cdef_bits;
++} TilePackParams;
++
+ typedef struct ThreadData {
+   MACROBLOCK mb;
+   MvCosts *mv_costs_alloc;
+@@ -1525,6 +1534,8 @@ typedef struct ThreadData {
+   // Lazily allocated reusable superblock PC_TREE arena.
+   struct PcTreeArena *sb_pc_arena;
+ #endif
++  // Frame values for the tile this thread packs.
++  const TilePackParams *pack_params;
+ } ThreadData;
+ 
+ struct EncWorkerData;

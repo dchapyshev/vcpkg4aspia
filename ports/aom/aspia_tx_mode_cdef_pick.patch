@@ -1,0 +1,181 @@
+diff --git a/av1/encoder/encodeframe.c b/av1/encoder/encodeframe.c
+index 06c9cce..c12ff4c 100644
+--- a/av1/encoder/encodeframe.c
++++ b/av1/encoder/encodeframe.c
+@@ -2565,6 +2565,17 @@ static void check_to_disable_ref_frame_mvs(AV1_COMP *cpi) {
+ }
+ #endif  // !CONFIG_REALTIME_ONLY
+ 
++TX_MODE av1_get_frame_tx_mode(const AV1_COMP *cpi) {
++  const MODE_EVAL_TYPE eval_type =
++      cpi->sf.winner_mode_sf.enable_winner_mode_for_tx_size_srch
++          ? WINNER_MODE_EVAL
++          : DEFAULT_EVAL;
++  const TX_SIZE_SEARCH_METHOD tx_search_type =
++      cpi->winner_mode_params.tx_size_search_methods[eval_type];
++  assert(cpi->oxcf.txfm_cfg.enable_tx64 || tx_search_type != USE_LARGESTALL);
++  return select_tx_mode(&cpi->common, tx_search_type);
++}
++
+ /*!\brief Encoder setup(only for the current frame), encoding, and recontruction
+  * for a single frame
+  *
+@@ -2876,14 +2887,7 @@ static inline void encode_frame_internal(AV1_COMP *cpi) {
+   }
+ 
+   // Set the transform size appropriately before bitstream creation
+-  const MODE_EVAL_TYPE eval_type =
+-      cpi->sf.winner_mode_sf.enable_winner_mode_for_tx_size_srch
+-          ? WINNER_MODE_EVAL
+-          : DEFAULT_EVAL;
+-  const TX_SIZE_SEARCH_METHOD tx_search_type =
+-      cpi->winner_mode_params.tx_size_search_methods[eval_type];
+-  assert(oxcf->txfm_cfg.enable_tx64 || tx_search_type != USE_LARGESTALL);
+-  features->tx_mode = select_tx_mode(cm, tx_search_type);
++  features->tx_mode = av1_get_frame_tx_mode(cpi);
+ 
+   // Retain the frame level probability update conditions for parallel frames.
+   // These conditions will be consumed during postencode stage to update the
+diff --git a/av1/encoder/encodeframe.h b/av1/encoder/encodeframe.h
+index 9e1cc7e..3562fd7 100644
+--- a/av1/encoder/encodeframe.h
++++ b/av1/encoder/encodeframe.h
+@@ -44,6 +44,10 @@ void av1_setup_src_planes(struct macroblock *x,
+ 
+ void av1_encode_frame(struct AV1_COMP *cpi);
+ 
++// Returns the transform mode a frame gets once it is coded. It depends on the
++// lossless state and the speed features only.
++TX_MODE av1_get_frame_tx_mode(const struct AV1_COMP *cpi);
++
+ void av1_alloc_tile_data(struct AV1_COMP *cpi);
+ void av1_init_tile_data(struct AV1_COMP *cpi);
+ void av1_encode_tile(struct AV1_COMP *cpi, struct ThreadData *td, int tile_row,
+diff --git a/av1/encoder/pickcdef.c b/av1/encoder/pickcdef.c
+index 47d359c..7dfbcc5 100644
+--- a/av1/encoder/pickcdef.c
++++ b/av1/encoder/pickcdef.c
+@@ -986,12 +986,14 @@ static inline void cdef_params_init(const YV12_BUFFER_CONFIG *frame,
+ #endif
+ }
+ 
+-void av1_pick_cdef_from_qp(AV1_COMMON *const cm, int skip_cdef,
+-                           int is_screen_content, bool avoid_uv_cdef) {
++// Sets the CDEF parameters from the frame q. Returns true when the strengths
++// set per superblock during the encode stay in use.
++static bool cdef_params_from_qp(const AV1_COMMON *const cm,
++                                CdefInfo *const cdef_info, int skip_cdef,
++                                int is_screen_content, bool avoid_uv_cdef) {
+   const int bd = cm->seq_params->bit_depth;
+   const int q =
+       av1_ac_quant_QTX(cm->quant_params.base_qindex, 0, bd) >> (bd - 8);
+-  CdefInfo *const cdef_info = &cm->cdef_info;
+   // Check the speed feature to avoid extra signaling.
+   if (skip_cdef) {
+     cdef_info->cdef_bits = 1;
+@@ -1059,13 +1061,17 @@ void av1_pick_cdef_from_qp(AV1_COMMON *const cm, int skip_cdef,
+   if (skip_cdef) {
+     cdef_info->cdef_strengths[1] = 0;
+     cdef_info->cdef_uv_strengths[1] = 0;
+-    if (cdef_info->cdef_strengths[0] || cdef_info->cdef_uv_strengths[0]) return;
++    if (cdef_info->cdef_strengths[0] || cdef_info->cdef_uv_strengths[0])
++      return true;
+     // Both strengths are 0, so signal only one. This saves the per block
+     // strength index and lets the decoder skip CDEF for the frame.
+     cdef_info->cdef_bits = 0;
+     cdef_info->nb_cdef_strengths = 1;
+   }
++  return false;
++}
+ 
++static void clear_sb_cdef_strengths(AV1_COMMON *const cm) {
+   const CommonModeInfoParams *const mi_params = &cm->mi_params;
+   const int nvfb = (mi_params->mi_rows + MI_SIZE_64X64 - 1) / MI_SIZE_64X64;
+   const int nhfb = (mi_params->mi_cols + MI_SIZE_64X64 - 1) / MI_SIZE_64X64;
+@@ -1081,12 +1087,28 @@ void av1_pick_cdef_from_qp(AV1_COMMON *const cm, int skip_cdef,
+   }
+ }
+ 
+-void av1_cdef_search(AV1_COMP *cpi) {
+-  AV1_COMMON *cm = &cpi->common;
++void av1_pick_cdef_from_qp(AV1_COMMON *const cm, int skip_cdef,
++                           int is_screen_content, bool avoid_uv_cdef) {
++  if (!cdef_params_from_qp(cm, &cm->cdef_info, skip_cdef, is_screen_content,
++                           avoid_uv_cdef)) {
++    clear_sb_cdef_strengths(cm);
++  }
++}
++
++static bool use_adaptive_cdef(const AV1_COMP *cpi) {
++  return cpi->oxcf.tool_cfg.cdef_control == CDEF_ADAPTIVE &&
++         (cpi->oxcf.rc_cfg.mode == AOM_Q || cpi->oxcf.rc_cfg.mode == AOM_CQ);
++}
++
++// Sets the CDEF parameters that do not depend on the coded frame. Returns
++// false when the frame needs a search. Sets *keep_sb_strengths when the
++// strengths set per superblock during the encode stay in use.
++static bool pick_cdef_without_search(const AV1_COMP *cpi,
++                                     CdefInfo *const cdef_info,
++                                     bool *keep_sb_strengths) {
++  const AV1_COMMON *const cm = &cpi->common;
+   CDEF_CONTROL cdef_control = cpi->oxcf.tool_cfg.cdef_control;
+-  const bool apply_adaptive_cdef =
+-      cdef_control == CDEF_ADAPTIVE &&
+-      (cpi->oxcf.rc_cfg.mode == AOM_Q || cpi->oxcf.rc_cfg.mode == AOM_CQ);
++  const bool apply_adaptive_cdef = use_adaptive_cdef(cpi);
+ 
+   assert(cdef_control != CDEF_NONE);
+   // For CDEF_ADAPTIVE, turning off CDEF around qindex 32 was best for still
+@@ -1094,20 +1116,21 @@ void av1_cdef_search(AV1_COMP *cpi) {
+   if ((cdef_control == CDEF_REFERENCE &&
+        cpi->ppi->rtc_ref.non_reference_frame) ||
+       (apply_adaptive_cdef && cpi->oxcf.rc_cfg.cq_level <= 32)) {
+-    CdefInfo *const cdef_info = &cm->cdef_info;
+     cdef_info->nb_cdef_strengths = 1;
+     cdef_info->cdef_bits = 0;
+     cdef_info->cdef_strengths[0] = 0;
+     cdef_info->cdef_uv_strengths[0] = 0;
+-    return;
++    *keep_sb_strengths = true;
++    return true;
+   }
+ 
+   // Indicate if external RC is used for testing
+   const int rtc_ext_rc = cpi->rc.rtc_external_ratectrl;
+   if (rtc_ext_rc) {
+-    av1_pick_cdef_from_qp(cm, /*skip_cdef=*/0, /*is_screen_content=*/0,
+-                          /*avoid_uv_cdef=*/false);
+-    return;
++    *keep_sb_strengths =
++        cdef_params_from_qp(cm, cdef_info, /*skip_cdef=*/0,
++                            /*is_screen_content=*/0, /*avoid_uv_cdef=*/false);
++    return true;
+   }
+   CDEF_PICK_METHOD pick_method = cpi->sf.lpf_sf.cdef_pick_method;
+   if (pick_method == CDEF_PICK_FROM_Q) {
+@@ -1122,10 +1145,23 @@ void av1_cdef_search(AV1_COMP *cpi) {
+     // filter to compute.
+     const bool avoid_uv_cdef = apply_adaptive_cdef;
+ 
+-    av1_pick_cdef_from_qp(cm, cpi->sf.rt_sf.skip_cdef_sb != 0,
+-                          use_screen_content_model, avoid_uv_cdef);
++    *keep_sb_strengths =
++        cdef_params_from_qp(cm, cdef_info, cpi->sf.rt_sf.skip_cdef_sb != 0,
++                            use_screen_content_model, avoid_uv_cdef);
++    return true;
++  }
++  return false;
++}
++
++void av1_cdef_search(AV1_COMP *cpi) {
++  AV1_COMMON *cm = &cpi->common;
++  bool keep_sb_strengths;
++  if (pick_cdef_without_search(cpi, &cm->cdef_info, &keep_sb_strengths)) {
++    if (!keep_sb_strengths) clear_sb_cdef_strengths(cm);
+     return;
+   }
++  const bool apply_adaptive_cdef = use_adaptive_cdef(cpi);
++  CDEF_PICK_METHOD pick_method = cpi->sf.lpf_sf.cdef_pick_method;
+   const CommonModeInfoParams *const mi_params = &cm->mi_params;
+   const int damping = 3 + (cm->quant_params.base_qindex >> 6);
+   const int fast = (pick_method >= CDEF_FAST_SEARCH_LVL1 &&
