@@ -1,0 +1,18 @@
+--- a/celt/arm/armcpu.c
++++ b/celt/arm/armcpu.c
+@@ -45,7 +45,14 @@
+ #define OPUS_CPU_ARM_NEON_FLAG  (1<<OPUS_ARCH_ARM_NEON)
+ #define OPUS_CPU_ARM_DOTPROD_FLAG  (1<<OPUS_ARCH_ARM_DOTPROD)
+ 
+-#if defined(_MSC_VER)
++#if defined(_M_ARM64)
++
++static OPUS_INLINE opus_uint32 opus_cpu_capabilities(void){
++  /* Each ARM64 processor has NEON. The instructions below are 32-bit ARM instructions. */
++  return OPUS_CPU_ARM_EDSP_FLAG | OPUS_CPU_ARM_MEDIA_FLAG | OPUS_CPU_ARM_NEON_FLAG;
++}
++
++#elif defined(_MSC_VER)
+ /*For GetExceptionCode() and EXCEPTION_ILLEGAL_INSTRUCTION.*/
+ # define WIN32_LEAN_AND_MEAN
+ # define WIN32_EXTRA_LEAN
