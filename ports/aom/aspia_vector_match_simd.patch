@@ -1,0 +1,228 @@
+diff --git a/aom_dsp/aom_dsp_rtcd_defs.pl b/aom_dsp/aom_dsp_rtcd_defs.pl
+index d6b2fa4..4ae4d9c 100644
+--- a/aom_dsp/aom_dsp_rtcd_defs.pl
++++ b/aom_dsp/aom_dsp_rtcd_defs.pl
+@@ -1364,6 +1364,9 @@ if (aom_config("CONFIG_AV1_ENCODER") eq "yes") {
+   add_proto qw/int aom_vector_var/, "const int16_t *ref, const int16_t *src, int bwl";
+   specialize qw/aom_vector_var avx2 sse4_1 neon sve/;
+ 
++  add_proto qw/int aom_vector_min_var_x16/, "const int16_t *ref, int bwl, const int32_t *xcorr, int src_sum, int src_sse, int *ref_sum, int *ref_sse, int *best_var";
++  specialize qw/aom_vector_min_var_x16 avx2 neon/;
++
+   add_proto qw/void aom_vector_xcorr_x16/, "const int16_t *ref, const int16_t *src, int bwl, int32_t *xcorr";
+   specialize qw/aom_vector_xcorr_x16 avx2 sse2 neon/;
+ 
+diff --git a/aom_dsp/arm/avg_neon.c b/aom_dsp/arm/avg_neon.c
+index 1eb8f31..5d1df0e 100644
+--- a/aom_dsp/arm/avg_neon.c
++++ b/aom_dsp/arm/avg_neon.c
+@@ -506,3 +506,56 @@ void aom_minmax_8x8_neon(const uint8_t *a, int a_stride, const uint8_t *b,
+   vst1_lane_u8((uint8_t *)min, ab_min, 0);
+ #endif
+ }
++
++// Element k of the output is the sum of start and of the elements of v before
++// k. The next start is written to *start.
++static inline int32x4_t running_sum_neon(int32x4_t v, int *start) {
++  const int32x4_t zero = vdupq_n_s32(0);
++  v = vaddq_s32(v, vextq_s32(zero, v, 3));
++  v = vaddq_s32(v, vextq_s32(zero, v, 2));
++  v = vaddq_s32(v, vdupq_n_s32(*start));
++  const int32x4_t sums = vextq_s32(vdupq_n_s32(*start), v, 3);
++  *start = vgetq_lane_s32(v, 3);
++  return sums;
++}
++
++int aom_vector_min_var_x16_neon(const int16_t *ref, int bwl,
++                                const int32_t *xcorr, int src_sum, int src_sse,
++                                int *ref_sum, int *ref_sse, int *best_var) {
++  assert(bwl >= 2 && bwl <= 5);
++  const int16_t *const in = ref + (4 << bwl);
++  const int32x4_t v_src_sum = vdupq_n_s32(src_sum);
++  const int32x4_t v_src_sse = vdupq_n_s32(src_sse);
++  const int32x4_t shift = vdupq_n_s32(-(bwl + 2));
++  int32_t var[16];
++  int32x4_t min = vdupq_n_s32(*best_var);
++  for (int i = 0; i < 16; i += 4) {
++    const int16x4_t a = vld1_s16(ref + i);
++    const int16x4_t b = vld1_s16(in + i);
++    const int16x4_t diff = vsub_s16(b, a);
++    const int32x4_t sum = running_sum_neon(vmovl_s16(diff), ref_sum);
++    const int32x4_t sse =
++        running_sum_neon(vmull_s16(diff, vadd_s16(b, a)), ref_sse);
++    const uint32x4_t mean = vreinterpretq_u32_s32(vsubq_s32(sum, v_src_sum));
++    const int32x4_t mean_sq =
++        vreinterpretq_s32_u32(vshlq_u32(vmulq_u32(mean, mean), shift));
++    const int32x4_t v =
++        vsubq_s32(vsubq_s32(vaddq_s32(sse, v_src_sse),
++                            vshlq_n_s32(vld1q_s32(xcorr + i), 1)),
++                  mean_sq);
++    vst1q_s32(var + i, v);
++    min = vminq_s32(min, v);
++  }
++
++#if AOM_ARCH_AARCH64
++  const int new_best = vminvq_s32(min);
++#else
++  const int32x2_t min2 = vpmin_s32(vget_low_s32(min), vget_high_s32(min));
++  const int new_best = vget_lane_s32(vpmin_s32(min2, min2), 0);
++#endif
++  if (new_best >= *best_var) return -1;
++  *best_var = new_best;
++  int k = 0;
++  while (var[k] != new_best) ++k;
++  return k;
++}
+diff --git a/aom_dsp/avg.c b/aom_dsp/avg.c
+index 0ca0eb9..6e7a576 100644
+--- a/aom_dsp/avg.c
++++ b/aom_dsp/avg.c
+@@ -590,6 +590,35 @@ void aom_vector_xcorr_x16_c(const int16_t *ref, const int16_t *src, int bwl,
+   }
+ }
+ 
++// ref: [0 - 510]
++// bwl: {2, 3, 4, 5}
++// xcorr: the output of aom_vector_xcorr_x16().
++// ref_sum and ref_sse: the sum of ref and of its squares at offset 0. The
++// function changes them to the sums at offset 16.
++// Finds the offsets that have a variance below best_var. Returns the first
++// offset with the minimum variance, or -1. best_var becomes this variance.
++int aom_vector_min_var_x16_c(const int16_t *ref, int bwl, const int32_t *xcorr,
++                             int src_sum, int src_sse, int *ref_sum,
++                             int *ref_sse, int *best_var) {
++  assert(bwl >= 2 && bwl <= 5);
++  const int width = 4 << bwl;
++  int best_offset = -1;
++  for (int k = 0; k < 16; ++k) {
++    const int sse = *ref_sse - 2 * xcorr[k] + src_sse;
++    const unsigned int mean_abs = abs(*ref_sum - src_sum);
++    const int var = sse - ((mean_abs * mean_abs) >> (bwl + 2));
++    if (var < *best_var) {
++      *best_var = var;
++      best_offset = k;
++    }
++    const int out = ref[k];
++    const int in = ref[k + width];
++    *ref_sum += in - out;
++    *ref_sse += (in - out) * (in + out);
++  }
++  return best_offset;
++}
++
+ // ref: [0 - 510]
+ // src: [0 - 510]
+ // bwl: {2, 3, 4, 5}
+diff --git a/aom_dsp/x86/avg_intrin_avx2.c b/aom_dsp/x86/avg_intrin_avx2.c
+index d99cf33..d75a33b 100644
+--- a/aom_dsp/x86/avg_intrin_avx2.c
++++ b/aom_dsp/x86/avg_intrin_avx2.c
+@@ -18,7 +18,9 @@
+ #include "aom_dsp/aom_dsp_common.h"
+ #include "aom_dsp/x86/bitdepth_conversion_avx2.h"
+ #include "aom_dsp/x86/mem_sse2.h"
++#include "aom_dsp/x86/synonyms.h"
+ #include "aom_dsp/x86/synonyms_avx2.h"
++#include "aom_ports/bitops.h"
+ #include "aom_ports/mem.h"
+ 
+ static AOM_FORCE_INLINE void hadamard_col8x2_avx2(__m256i *in, int iter) {
+@@ -897,3 +899,71 @@ void aom_vector_xcorr_x16_avx2(const int16_t *ref, const int16_t *src, int bwl,
+   _mm256_storeu_si256(out + 0, _mm256_permute2x128_si256(lo, hi, 0x20));
+   _mm256_storeu_si256(out + 1, _mm256_permute2x128_si256(lo, hi, 0x31));
+ }
++
++// Element k of the output is the sum of start and of the elements of v before
++// k. The next start is written to *start.
++static inline __m256i running_sum_avx2(__m256i v, int *start) {
++  v = _mm256_add_epi32(v, _mm256_slli_si256(v, 4));
++  v = _mm256_add_epi32(v, _mm256_slli_si256(v, 8));
++  // Add the sum of the low lane to the high lane.
++  const __m256i low = _mm256_permute2x128_si256(v, v, 0x08);
++  v = _mm256_add_epi32(v, _mm256_shuffle_epi32(low, 0xff));
++  v = _mm256_add_epi32(v, _mm256_set1_epi32(*start));
++
++  const __m256i rotated =
++      _mm256_permutevar8x32_epi32(v, _mm256_setr_epi32(7, 0, 1, 2, 3, 4, 5, 6));
++  const __m256i sums = _mm256_blend_epi32(
++      rotated, _mm256_castsi128_si256(_mm_cvtsi32_si128(*start)), 1);
++  *start = _mm_cvtsi128_si32(_mm256_castsi256_si128(rotated));
++  return sums;
++}
++
++static inline __m256i vector_var_x8_avx2(__m128i out, __m128i in, __m256i xcorr,
++                                         __m256i src_sum, __m256i src_sse,
++                                         __m128i shift, int *ref_sum,
++                                         int *ref_sse) {
++  const __m256i diff = _mm256_cvtepi16_epi32(_mm_sub_epi16(in, out));
++  const __m256i add = _mm256_cvtepi16_epi32(_mm_add_epi16(in, out));
++  const __m256i sum = running_sum_avx2(diff, ref_sum);
++  // The high half of each element of add is 0, so madd gives diff * add.
++  const __m256i sse = running_sum_avx2(_mm256_madd_epi16(diff, add), ref_sse);
++
++  const __m256i mean = _mm256_sub_epi32(sum, src_sum);
++  const __m256i mean_sq =
++      _mm256_srl_epi32(_mm256_mullo_epi32(mean, mean), shift);
++  const __m256i total = _mm256_sub_epi32(_mm256_add_epi32(sse, src_sse),
++                                         _mm256_add_epi32(xcorr, xcorr));
++  return _mm256_sub_epi32(total, mean_sq);
++}
++
++int aom_vector_min_var_x16_avx2(const int16_t *ref, int bwl,
++                                const int32_t *xcorr, int src_sum, int src_sse,
++                                int *ref_sum, int *ref_sse, int *best_var) {
++  assert(bwl >= 2 && bwl <= 5);
++  const int16_t *const in = ref + (4 << bwl);
++  const __m256i v_src_sum = _mm256_set1_epi32(src_sum);
++  const __m256i v_src_sse = _mm256_set1_epi32(src_sse);
++  const __m128i shift = _mm_cvtsi32_si128(bwl + 2);
++  const __m256i var0 = vector_var_x8_avx2(xx_loadu_128(ref), xx_loadu_128(in),
++                                          yy_loadu_256(xcorr), v_src_sum,
++                                          v_src_sse, shift, ref_sum, ref_sse);
++  const __m256i var1 = vector_var_x8_avx2(
++      xx_loadu_128(ref + 8), xx_loadu_128(in + 8), yy_loadu_256(xcorr + 8),
++      v_src_sum, v_src_sse, shift, ref_sum, ref_sse);
++
++  const __m256i min01 = _mm256_min_epi32(var0, var1);
++  __m128i min = _mm_min_epi32(_mm256_castsi256_si128(min01),
++                              _mm256_extracti128_si256(min01, 1));
++  min = _mm_min_epi32(min, _mm_shuffle_epi32(min, 0x4e));
++  min = _mm_min_epi32(min, _mm_shuffle_epi32(min, 0xb1));
++  const int new_best = _mm_cvtsi128_si32(min);
++  if (new_best >= *best_var) return -1;
++  *best_var = new_best;
++
++  const __m256i v_min = _mm256_broadcastd_epi32(min);
++  const unsigned int mask =
++      _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(var0, v_min))) |
++      (_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(var1, v_min)))
++       << 8);
++  return aom_ctz(mask);
++}
+diff --git a/av1/encoder/mcomp.c b/av1/encoder/mcomp.c
+index f3ad8b0..c16d960 100644
+--- a/av1/encoder/mcomp.c
++++ b/av1/encoder/mcomp.c
+@@ -2392,19 +2392,9 @@ static int vector_match_full_search(const int16_t *ref, const int16_t *src,
+     for (int d = 0; d < num_xcorr; d += 16) {
+       DECLARE_ALIGNED(32, int32_t, xcorr[16]);
+       aom_vector_xcorr_x16(ref + d, src, bwl, xcorr);
+-      for (int k = 0; k < 16; ++k) {
+-        const int sse = ref_sse - 2 * xcorr[k] + src_sse;
+-        const unsigned int mean_abs = abs(ref_sum - src_sum);
+-        const int var = sse - ((mean_abs * mean_abs) >> (bwl + 2));
+-        if (var < best) {
+-          best = var;
+-          best_offset = d + k;
+-        }
+-        const int out = ref[d + k];
+-        const int in = ref[d + k + width];
+-        ref_sum += in - out;
+-        ref_sse += (in - out) * (in + out);
+-      }
++      const int k = aom_vector_min_var_x16(ref + d, bwl, xcorr, src_sum,
++                                           src_sse, &ref_sum, &ref_sse, &best);
++      if (k >= 0) best_offset = d + k;
+     }
+   }
+   for (int d = num_xcorr; d < num_offsets; ++d) {
