@@ -1,5 +1,5 @@
 diff --git a/av1/encoder/nonrd_pickmode.c b/av1/encoder/nonrd_pickmode.c
-index 2ef2709966af3dafe371d3df7f7384325ea4be66..27f51ba509fa5690dbddc27f99d13df520f6fc7c 100644
+index 2ef2709966af3dafe371d3df7f7384325ea4be66..46bbf4aab8c5fc63a7d750cc6f55756cd663de3e 100644
 --- a/av1/encoder/nonrd_pickmode.c
 +++ b/av1/encoder/nonrd_pickmode.c
 @@ -17,6 +17,7 @@
@@ -30,226 +30,65 @@ index 2ef2709966af3dafe371d3df7f7384325ea4be66..27f51ba509fa5690dbddc27f99d13df5
  
    // For lossless: always force the skip flags off.
    // Even though the blk_skip is set to 0 above in the rdcost comparison,
-@@ -2283,6 +2289,516 @@ void av1_nonrd_pick_intra_mode(AV1_COMP *cpi, MACROBLOCK *x, RD_STATS *rd_cost,
+@@ -2283,6 +2289,208 @@ void av1_nonrd_pick_intra_mode(AV1_COMP *cpi, MACROBLOCK *x, RD_STATS *rd_cost,
  #endif  // CONFIG_INTERNAL_STATS
  }
  
-+static inline void uv_load_edges_lbd(const MACROBLOCKD *xd,
-+                                     const struct macroblock_plane *p,
-+                                     const struct macroblockd_plane *pd,
-+                                     int row, int col, int bw, int bh,
-+                                     uint8_t *above, uint8_t *left,
-+                                     uint8_t *dc_val, bool need_dc) {
-+  const int ss_x = pd->subsampling_x;
-+  const int ss_y = pd->subsampling_y;
-+  const int have_top =
-+      row || (ss_y ? xd->chroma_up_available : xd->up_available);
-+  const int have_left =
-+      col || (ss_x ? xd->chroma_left_available : xd->left_available);
-+  const int x = col << MI_SIZE_LOG2;
-+  const int y = row << MI_SIZE_LOG2;
-+  const int xr = (xd->mb_to_right_edge >> (3 + ss_x)) + pd->width - x - bw;
-+  const int yd = (xd->mb_to_bottom_edge >> (3 + ss_y)) + pd->height - y - bh;
-+  const int n_top_px = have_top ? clamp(xr + bw, 0, bw) : 0;
-+  const int n_left_px = have_left ? clamp(yd + bh, 0, bh) : 0;
-+  const uint8_t *const src =
-+      p->src.buf + ((ptrdiff_t)row * p->src.stride + col) * MI_SIZE;
-+  const uint8_t *const dst =
-+      pd->dst.buf + ((ptrdiff_t)row * pd->dst.stride + col) * MI_SIZE;
-+
-+  if (n_top_px > 0) {
-+    const uint8_t *const above_ptr =
-+        (row == 0) ? (dst - pd->dst.stride) : (src - p->src.stride);
-+    memcpy(above, above_ptr, (size_t)n_top_px);
-+    if (n_top_px < bw) {
-+      memset(above + n_top_px, above[n_top_px - 1], (size_t)(bw - n_top_px));
-+    }
-+  } else {
-+    memset(above, 127, (size_t)bw);
-+  }
-+
-+  if (n_left_px > 0) {
-+    const uint8_t *const left_ptr = (col == 0) ? (dst - 1) : (src - 1);
-+    const int left_stride = (col == 0) ? pd->dst.stride : p->src.stride;
-+    for (int r = 0; r < n_left_px; ++r) {
-+      left[r] = left_ptr[(ptrdiff_t)r * left_stride];
-+    }
-+    if (n_left_px < bh) {
-+      memset(left + n_left_px, left[n_left_px - 1], (size_t)(bh - n_left_px));
-+    }
-+  } else {
-+    memset(left, 129, (size_t)bh);
-+  }
-+
-+  if (need_dc) {
-+    int sum = 0;
-+    if (n_top_px > 0) {
-+      for (int c = 0; c < bw; ++c) sum += above[c];
-+    }
-+    if (n_left_px > 0) {
-+      for (int r = 0; r < bh; ++r) sum += left[r];
-+    }
-+    if (n_top_px > 0 && n_left_px > 0) {
-+      *dc_val = (uint8_t)((sum + ((bw + bh) >> 1)) / (bw + bh));
-+    } else if (n_top_px > 0) {
-+      *dc_val = (uint8_t)((sum + (bw >> 1)) / bw);
-+    } else if (n_left_px > 0) {
-+      *dc_val = (uint8_t)((sum + (bh >> 1)) / bh);
-+    } else {
-+      *dc_val = 128;
-+    }
-+  }
-+}
-+
-+static inline bool uv_row_all_eq_lbd(const uint8_t *s, int bw, uint8_t val) {
-+  for (int c = 0; c < bw; ++c) {
-+    if (s[c] != val) return false;
-+  }
-+  return true;
-+}
-+
-+static inline int64_t uv_orig_sse_lbd(const uint8_t *src, int stride, int bw,
-+                                      int bh, int orig_idx, uint8_t dc_val,
-+                                      const uint8_t *above,
-+                                      const uint8_t *left) {
-+  int64_t sse = 0;
-+  if (orig_idx == 0) {
-+    const int32_t d = (int32_t)dc_val;
-+    for (int r = 0; r < bh; ++r) {
-+      const uint8_t *const s = src + (ptrdiff_t)r * stride;
-+      for (int c = 0; c < bw; ++c) {
-+        const int32_t diff = (int32_t)s[c] - d;
-+        sse += diff * diff;
-+      }
-+    }
-+  } else if (orig_idx == 1) {
-+    for (int r = 0; r < bh; ++r) {
-+      const uint8_t *const s = src + (ptrdiff_t)r * stride;
-+      const int32_t lv = (int32_t)left[r];
-+      for (int c = 0; c < bw; ++c) {
-+        const int32_t diff = (int32_t)s[c] - lv;
-+        sse += diff * diff;
-+      }
-+    }
-+  } else {
-+    for (int r = 0; r < bh; ++r) {
-+      const uint8_t *const s = src + (ptrdiff_t)r * stride;
-+      for (int c = 0; c < bw; ++c) {
-+        const int32_t diff = (int32_t)s[c] - (int32_t)above[c];
-+        sse += diff * diff;
-+      }
-+    }
-+  }
-+  return sse;
-+}
-+
++static inline uint16_t uv_pel(const uint8_t *buf, int stride, int r, int c,
++                              bool is_hbd) {
 +#if CONFIG_AV1_HIGHBITDEPTH
-+static inline void uv_load_edges_hbd(const MACROBLOCKD *xd,
-+                                     const struct macroblock_plane *p,
-+                                     const struct macroblockd_plane *pd,
-+                                     int row, int col, int bw, int bh,
-+                                     uint16_t *above, uint16_t *left,
-+                                     uint16_t *dc_val, bool need_dc) {
-+  const int ss_x = pd->subsampling_x;
-+  const int ss_y = pd->subsampling_y;
-+  const int have_top =
-+      row || (ss_y ? xd->chroma_up_available : xd->up_available);
-+  const int have_left =
-+      col || (ss_x ? xd->chroma_left_available : xd->left_available);
-+  const int x = col << MI_SIZE_LOG2;
-+  const int y = row << MI_SIZE_LOG2;
-+  const int xr = (xd->mb_to_right_edge >> (3 + ss_x)) + pd->width - x - bw;
-+  const int yd = (xd->mb_to_bottom_edge >> (3 + ss_y)) + pd->height - y - bh;
-+  const int n_top_px = have_top ? clamp(xr + bw, 0, bw) : 0;
-+  const int n_left_px = have_left ? clamp(yd + bh, 0, bh) : 0;
-+  const uint16_t *const src = CONVERT_TO_SHORTPTR(p->src.buf) +
-+                              ((ptrdiff_t)row * p->src.stride + col) * MI_SIZE;
-+  const uint16_t *const dst = CONVERT_TO_SHORTPTR(pd->dst.buf) +
-+                              ((ptrdiff_t)row * pd->dst.stride + col) * MI_SIZE;
-+  const uint16_t base_val = (uint16_t)(1 << (xd->bd - 1));
-+
-+  if (n_top_px > 0) {
-+    const uint16_t *const above_ptr =
-+        (row == 0) ? (dst - pd->dst.stride) : (src - p->src.stride);
-+    memcpy(above, above_ptr, (size_t)n_top_px * sizeof(uint16_t));
-+    for (int c = n_top_px; c < bw; ++c) above[c] = above[n_top_px - 1];
-+  } else {
-+    for (int c = 0; c < bw; ++c) above[c] = (uint16_t)(base_val - 1);
-+  }
-+
-+  if (n_left_px > 0) {
-+    const uint16_t *const left_ptr = (col == 0) ? (dst - 1) : (src - 1);
-+    const int left_stride = (col == 0) ? pd->dst.stride : p->src.stride;
-+    for (int r = 0; r < n_left_px; ++r) {
-+      left[r] = left_ptr[(ptrdiff_t)r * left_stride];
-+    }
-+    for (int r = n_left_px; r < bh; ++r) left[r] = left[n_left_px - 1];
-+  } else {
-+    for (int r = 0; r < bh; ++r) left[r] = (uint16_t)(base_val + 1);
-+  }
-+
-+  if (need_dc) {
-+    int sum = 0;
-+    if (n_top_px > 0) {
-+      for (int c = 0; c < bw; ++c) sum += above[c];
-+    }
-+    if (n_left_px > 0) {
-+      for (int r = 0; r < bh; ++r) sum += left[r];
-+    }
-+    if (n_top_px > 0 && n_left_px > 0) {
-+      *dc_val = (uint16_t)((sum + ((bw + bh) >> 1)) / (bw + bh));
-+    } else if (n_top_px > 0) {
-+      *dc_val = (uint16_t)((sum + (bw >> 1)) / bw);
-+    } else if (n_left_px > 0) {
-+      *dc_val = (uint16_t)((sum + (bh >> 1)) / bh);
-+    } else {
-+      *dc_val = base_val;
-+    }
-+  }
++  if (is_hbd) return CONVERT_TO_SHORTPTR(buf)[(ptrdiff_t)r * stride + c];
++#else
++  (void)is_hbd;
++#endif  // CONFIG_AV1_HIGHBITDEPTH
++  return buf[(ptrdiff_t)r * stride + c];
 +}
 +
-+static inline bool uv_row_all_eq_hbd(const uint16_t *s, int bw, uint16_t val) {
++static bool uv_load_edges(const MACROBLOCKD *xd,
++                          const struct macroblockd_plane *pd, int bw, int bh,
++                          bool is_hbd, uint16_t *above, uint16_t *left,
++                          uint16_t *dc_val, bool need_dc) {
++  const int ss_x = pd->subsampling_x;
++  const int ss_y = pd->subsampling_y;
++  const int have_top = ss_y ? xd->chroma_up_available : xd->up_available;
++  const int have_left = ss_x ? xd->chroma_left_available : xd->left_available;
++  const int xr = (xd->mb_to_right_edge >> (3 + ss_x)) + pd->width;
++  const int yd = (xd->mb_to_bottom_edge >> (3 + ss_y)) + pd->height;
++  const int n_top = have_top ? clamp(xr, 0, bw) : 0;
++  const int n_left = have_left ? clamp(yd, 0, bh) : 0;
++  const uint16_t mid = (uint16_t)(1 << (xd->bd - 1));
++
 +  for (int c = 0; c < bw; ++c) {
-+    if (s[c] != val) return false;
++    above[c] = (n_top > 0) ? uv_pel(pd->dst.buf, pd->dst.stride, -1,
++                                    AOMMIN(c, n_top - 1), is_hbd)
++                           : (uint16_t)(mid - 1);
++  }
++  for (int r = 0; r < bh; ++r) {
++    left[r] = (n_left > 0) ? uv_pel(pd->dst.buf, pd->dst.stride,
++                                    AOMMIN(r, n_left - 1), -1, is_hbd)
++                           : (uint16_t)(mid + 1);
++  }
++  if (need_dc) {
++    int sum = 0;
++    if (n_top > 0) {
++      for (int c = 0; c < bw; ++c) sum += above[c];
++    }
++    if (n_left > 0) {
++      for (int r = 0; r < bh; ++r) sum += left[r];
++    }
++    const int denom = (n_top > 0 ? bw : 0) + (n_left > 0 ? bh : 0);
++    *dc_val = denom ? (uint16_t)((sum + (denom >> 1)) / denom) : mid;
++  }
++
++  const uint16_t a0 = above[0];
++  for (int c = 1; c < bw; ++c) {
++    if (above[c] != a0) return false;
++  }
++  for (int r = 0; r < bh; ++r) {
++    if (left[r] != a0) return false;
 +  }
 +  return true;
 +}
-+
-+static inline int64_t uv_orig_sse_hbd(const uint16_t *src, int stride, int bw,
-+                                      int bh, int orig_idx, uint16_t dc_val,
-+                                      const uint16_t *above,
-+                                      const uint16_t *left) {
-+  int64_t sse = 0;
-+  if (orig_idx == 0) {
-+    const int32_t d = (int32_t)dc_val;
-+    for (int r = 0; r < bh; ++r) {
-+      const uint16_t *const s = src + (ptrdiff_t)r * stride;
-+      for (int c = 0; c < bw; ++c) {
-+        const int32_t diff = (int32_t)s[c] - d;
-+        sse += (int64_t)diff * diff;
-+      }
-+    }
-+  } else if (orig_idx == 1) {
-+    for (int r = 0; r < bh; ++r) {
-+      const uint16_t *const s = src + (ptrdiff_t)r * stride;
-+      const int32_t lv = (int32_t)left[r];
-+      for (int c = 0; c < bw; ++c) {
-+        const int32_t diff = (int32_t)s[c] - lv;
-+        sse += (int64_t)diff * diff;
-+      }
-+    }
-+  } else {
-+    for (int r = 0; r < bh; ++r) {
-+      const uint16_t *const s = src + (ptrdiff_t)r * stride;
-+      for (int c = 0; c < bw; ++c) {
-+        const int32_t diff = (int32_t)s[c] - (int32_t)above[c];
-+        sse += (int64_t)diff * diff;
-+      }
-+    }
-+  }
-+  return sse;
-+}
-+#endif  // CONFIG_AV1_HIGHBITDEPTH
 +
 +// Switches a nonrd intra block to a chroma mode with zero prediction error on
 +// both chroma planes when that lowers the RD cost.
@@ -277,179 +116,50 @@ index 2ef2709966af3dafe371d3df7f7384325ea4be66..27f51ba509fa5690dbddc27f99d13df5
 +  // Fast reject on the top-left 2x2 U pixels before copying reference edges.
 +  const struct macroblock_plane *const pu = &x->plane[AOM_PLANE_U];
 +  const struct macroblockd_plane *const pdu = &xd->plane[AOM_PLANE_U];
++  const uint16_t mid = (uint16_t)(1 << (xd->bd - 1));
 +  const int have_top =
 +      pdu->subsampling_y ? xd->chroma_up_available : xd->up_available;
 +  const int have_left =
 +      pdu->subsampling_x ? xd->chroma_left_available : xd->left_available;
-+  if (!is_hbd) {
-+    const uint8_t *const s = pu->src.buf;
-+    const uint8_t s0 = s[0];
-+    const uint8_t s_right = s[1];
-+    const uint8_t s_down = s[pu->src.stride];
-+    const uint8_t a0 = have_top ? pdu->dst.buf[-pdu->dst.stride] : 127;
-+    const uint8_t l0 = have_left ? pdu->dst.buf[-1] : 129;
-+    exact[2] = exact[2] && (s0 == a0) && (s0 == s_down);
-+    exact[1] = exact[1] && (s0 == l0) && (s0 == s_right);
-+    exact[0] = exact[0] && (s0 == s_right) && (s0 == s_down);
-+  } else {
-+#if CONFIG_AV1_HIGHBITDEPTH
-+    const uint16_t *const s = CONVERT_TO_SHORTPTR(pu->src.buf);
-+    const uint16_t *const d = CONVERT_TO_SHORTPTR(pdu->dst.buf);
-+    const uint16_t s0 = s[0];
-+    const uint16_t s_right = s[1];
-+    const uint16_t s_down = s[pu->src.stride];
-+    const uint16_t mid = (uint16_t)(1 << (xd->bd - 1));
-+    const uint16_t a0 = have_top ? d[-pdu->dst.stride] : (uint16_t)(mid - 1);
-+    const uint16_t l0 = have_left ? d[-1] : (uint16_t)(mid + 1);
-+    exact[2] = exact[2] && (s0 == a0) && (s0 == s_down);
-+    exact[1] = exact[1] && (s0 == l0) && (s0 == s_right);
-+    exact[0] = exact[0] && (s0 == s_right) && (s0 == s_down);
-+#endif  // CONFIG_AV1_HIGHBITDEPTH
-+  }
++  const uint16_t s0 = uv_pel(pu->src.buf, pu->src.stride, 0, 0, is_hbd);
++  const uint16_t sr = uv_pel(pu->src.buf, pu->src.stride, 0, 1, is_hbd);
++  const uint16_t sd = uv_pel(pu->src.buf, pu->src.stride, 1, 0, is_hbd);
++  const uint16_t a0 = have_top
++                          ? uv_pel(pdu->dst.buf, pdu->dst.stride, -1, 0, is_hbd)
++                          : (uint16_t)(mid - 1);
++  const uint16_t l0 = have_left
++                          ? uv_pel(pdu->dst.buf, pdu->dst.stride, 0, -1, is_hbd)
++                          : (uint16_t)(mid + 1);
++  exact[2] = exact[2] && (s0 == a0) && (s0 == sd);
++  exact[1] = exact[1] && (s0 == l0) && (s0 == sr);
++  exact[0] = exact[0] && (s0 == sr) && (s0 == sd);
 +  if (!exact[0] && !exact[1] && !exact[2]) return;
 +
 +  const BLOCK_SIZE uv_bsize =
 +      get_plane_block_size(bsize, pdu->subsampling_x, pdu->subsampling_y);
 +  const TX_SIZE tx_size = av1_get_tx_size(AOM_PLANE_U, xd);
 +  const BLOCK_SIZE tx_bsize = txsize_to_bsize[tx_size];
-+  const bool single_tx = (uv_bsize == tx_bsize);
++  if (uv_bsize != tx_bsize) return;
 +  const int bw = tx_size_wide[tx_size];
 +  const int bh = tx_size_high[tx_size];
-+  const int txw_unit = tx_size_wide_unit[tx_size];
-+  const int txh_unit = tx_size_high_unit[tx_size];
-+  const int max_blocks_wide =
-+      single_tx ? txw_unit : max_block_wide(xd, uv_bsize, AOM_PLANE_U);
-+  const int max_blocks_high =
-+      single_tx ? txh_unit : max_block_high(xd, uv_bsize, AOM_PLANE_U);
 +
-+  // Skip blocks whose edges are constant per plane because DC, H and V match.
++  uint16_t above[2][32], left[2][32], dc_val[2] = { 0, 0 };
++  bool same_edge = true;
++  for (int i = 0; i < 2; ++i) {
++    same_edge &= uv_load_edges(xd, &xd->plane[i + 1], bw, bh, is_hbd, above[i],
++                               left[i], &dc_val[i], exact[0] || orig_idx == 0);
++  }
++  if (same_edge) return;
 +
-+  if (single_tx && !is_hbd) {
-+    uint8_t above_uv[2][32], left_uv[2][32], dc_uv[2] = { 0, 0 };
-+    bool same_edge[2] = { false, false };
-+    for (int plane = AOM_PLANE_U; plane <= AOM_PLANE_V; ++plane) {
-+      const int idx = plane - AOM_PLANE_U;
-+      const struct macroblock_plane *const p = &x->plane[plane];
-+      const struct macroblockd_plane *const pd = &xd->plane[plane];
-+      uv_load_edges_lbd(xd, p, pd, 0, 0, bw, bh, above_uv[idx], left_uv[idx],
-+                        &dc_uv[idx], exact[0]);
-+      const uint8_t a0 = above_uv[idx][0];
-+      same_edge[idx] = uv_row_all_eq_lbd(above_uv[idx], bw, a0) &&
-+                       uv_row_all_eq_lbd(left_uv[idx], bh, a0);
-+    }
-+    if (same_edge[0] && same_edge[1]) return;
-+
-+    for (int plane = AOM_PLANE_U; plane <= AOM_PLANE_V; ++plane) {
-+      const int idx = plane - AOM_PLANE_U;
-+      const struct macroblock_plane *const p = &x->plane[plane];
-+      const uint8_t *const src = p->src.buf;
-+      if (exact[2]) {
-+        for (int y = 0; y < bh; ++y) {
-+          if (memcmp(src + (ptrdiff_t)y * p->src.stride, above_uv[idx],
-+                     (size_t)bw) != 0) {
-+            exact[2] = false;
-+            break;
-+          }
-+        }
-+      }
-+      if (exact[1]) {
-+        for (int y = 0; y < bh; ++y) {
-+          if (!uv_row_all_eq_lbd(src + (ptrdiff_t)y * p->src.stride, bw,
-+                                 left_uv[idx][y])) {
-+            exact[1] = false;
-+            break;
-+          }
-+        }
-+      }
-+      if (exact[0]) {
-+        for (int y = 0; y < bh; ++y) {
-+          if (!uv_row_all_eq_lbd(src + (ptrdiff_t)y * p->src.stride, bw,
-+                                 dc_uv[idx])) {
-+            exact[0] = false;
-+            break;
-+          }
-+        }
-+      }
-+      if (!exact[0] && !exact[1] && !exact[2]) return;
-+    }
-+  } else {
-+    for (int plane = AOM_PLANE_U; plane <= AOM_PLANE_V; ++plane) {
-+      const struct macroblock_plane *const p = &x->plane[plane];
-+      const struct macroblockd_plane *const pd = &xd->plane[plane];
-+      for (int r = 0; r < max_blocks_high; r += txh_unit) {
-+        for (int c = 0; c < max_blocks_wide; c += txw_unit) {
-+          if (!is_hbd) {
-+            uint8_t above[32], left[32], dc_val = 0;
-+            uv_load_edges_lbd(xd, p, pd, r, c, bw, bh, above, left, &dc_val,
-+                              exact[0]);
-+            const uint8_t *const src =
-+                p->src.buf + ((ptrdiff_t)r * p->src.stride + c) * MI_SIZE;
-+            if (exact[2]) {
-+              for (int y = 0; y < bh; ++y) {
-+                if (memcmp(src + (ptrdiff_t)y * p->src.stride, above,
-+                           (size_t)bw) != 0) {
-+                  exact[2] = false;
-+                  break;
-+                }
-+              }
-+            }
-+            if (exact[1]) {
-+              for (int y = 0; y < bh; ++y) {
-+                if (!uv_row_all_eq_lbd(src + (ptrdiff_t)y * p->src.stride, bw,
-+                                       left[y])) {
-+                  exact[1] = false;
-+                  break;
-+                }
-+              }
-+            }
-+            if (exact[0]) {
-+              for (int y = 0; y < bh; ++y) {
-+                if (!uv_row_all_eq_lbd(src + (ptrdiff_t)y * p->src.stride, bw,
-+                                       dc_val)) {
-+                  exact[0] = false;
-+                  break;
-+                }
-+              }
-+            }
-+          } else {
-+#if CONFIG_AV1_HIGHBITDEPTH
-+            uint16_t above[32], left[32], dc_val = 0;
-+            uv_load_edges_hbd(xd, p, pd, r, c, bw, bh, above, left, &dc_val,
-+                              exact[0]);
-+            const uint16_t *const src =
-+                CONVERT_TO_SHORTPTR(p->src.buf) +
-+                ((ptrdiff_t)r * p->src.stride + c) * MI_SIZE;
-+            if (exact[2]) {
-+              for (int y = 0; y < bh; ++y) {
-+                if (memcmp(src + (ptrdiff_t)y * p->src.stride, above,
-+                           (size_t)bw * sizeof(uint16_t)) != 0) {
-+                  exact[2] = false;
-+                  break;
-+                }
-+              }
-+            }
-+            if (exact[1]) {
-+              for (int y = 0; y < bh; ++y) {
-+                if (!uv_row_all_eq_hbd(src + (ptrdiff_t)y * p->src.stride, bw,
-+                                       left[y])) {
-+                  exact[1] = false;
-+                  break;
-+                }
-+              }
-+            }
-+            if (exact[0]) {
-+              for (int y = 0; y < bh; ++y) {
-+                if (!uv_row_all_eq_hbd(src + (ptrdiff_t)y * p->src.stride, bw,
-+                                       dc_val)) {
-+                  exact[0] = false;
-+                  break;
-+                }
-+              }
-+            }
-+#endif  // CONFIG_AV1_HIGHBITDEPTH
-+          }
-+          if (!exact[0] && !exact[1] && !exact[2]) return;
-+        }
++  for (int i = 0; i < 2; ++i) {
++    const struct macroblock_plane *const p = &x->plane[i + 1];
++    for (int y = 0; y < bh && (exact[0] || exact[1] || exact[2]); ++y) {
++      for (int c = 0; c < bw; ++c) {
++        const uint16_t s = uv_pel(p->src.buf, p->src.stride, y, c, is_hbd);
++        if (exact[2] && s != above[i][c]) exact[2] = false;
++        if (exact[1] && s != left[i][y]) exact[1] = false;
++        if (exact[0] && s != dc_val[i]) exact[0] = false;
++        if (!exact[0] && !exact[1] && !exact[2]) return;
 +      }
 +    }
 +  }
@@ -460,54 +170,36 @@ index 2ef2709966af3dafe371d3df7f7384325ea4be66..27f51ba509fa5690dbddc27f99d13df5
 +  int64_t orig_tot_sse = 0;
 +  int64_t orig_rate = 0;
 +  int64_t orig_dist = 0;
-+
-+  for (int plane = AOM_PLANE_U; plane <= AOM_PLANE_V; ++plane) {
-+    const struct macroblock_plane *const p = &x->plane[plane];
-+    const struct macroblockd_plane *const pd = &xd->plane[plane];
++  for (int i = 0; i < 2; ++i) {
++    const struct macroblock_plane *const p = &x->plane[i + 1];
++    int64_t s_orig = 0;
++    for (int y = 0; y < bh; ++y) {
++      for (int c = 0; c < bw; ++c) {
++        const int32_t pred = (orig_idx == 0)
++                                 ? dc_val[i]
++                                 : (orig_idx == 1 ? left[i][y] : above[i][c]);
++        const int32_t diff =
++            (int32_t)uv_pel(p->src.buf, p->src.stride, y, c, is_hbd) - pred;
++        s_orig += (int64_t)diff * diff;
++      }
++    }
++    orig_tot_sse += s_orig;
 +    const int64_t zmin = AOMMIN(p->zbin_QTX[0], p->zbin_QTX[1]);
-+    const int64_t zmin_sq = zmin * zmin;
-+    const int qstep = AOMMAX(p->dequant_QTX[1] >> (xd->bd - 5), 1);
-+
-+    for (int r = 0; r < max_blocks_high; r += txh_unit) {
-+      for (int c = 0; c < max_blocks_wide; c += txw_unit) {
-+        int64_t s_orig = 0;
-+        if (!is_hbd) {
-+          uint8_t above[32], left[32], dc_val = 0;
-+          uv_load_edges_lbd(xd, p, pd, r, c, bw, bh, above, left, &dc_val,
-+                            orig_idx == 0);
-+          const uint8_t *const src =
-+              p->src.buf + ((ptrdiff_t)r * p->src.stride + c) * MI_SIZE;
-+          s_orig = uv_orig_sse_lbd(src, p->src.stride, bw, bh, orig_idx, dc_val,
-+                                   above, left);
-+        } else {
-+#if CONFIG_AV1_HIGHBITDEPTH
-+          uint16_t above[32], left[32], dc_val = 0;
-+          uv_load_edges_hbd(xd, p, pd, r, c, bw, bh, above, left, &dc_val,
-+                            orig_idx == 0);
-+          const uint16_t *const src =
-+              CONVERT_TO_SHORTPTR(p->src.buf) +
-+              ((ptrdiff_t)r * p->src.stride + c) * MI_SIZE;
-+          s_orig = uv_orig_sse_hbd(src, p->src.stride, bw, bh, orig_idx, dc_val,
-+                                   above, left);
-+#endif  // CONFIG_AV1_HIGHBITDEPTH
-+        }
-+        orig_tot_sse += s_orig;
-+        const int64_t s_8b = s_orig >> (2 * bd_shift);
-+        if ((s_orig << 6) < zmin_sq) {
-+          orig_dist += s_8b << 4;
-+        } else {
-+          int rm = 0;
-+          int64_t dm = 0;
-+          av1_model_rd_from_var_lapndz(s_8b, n_log2, qstep, &rm, &dm);
-+          const int64_t coded_rd = RDCOST(x->rdmult, rm, dm << 4);
-+          const int64_t skip_rd = RDCOST(x->rdmult, 0, s_8b << 4);
-+          if (coded_rd < skip_rd) {
-+            orig_rate += rm;
-+            orig_dist += dm << 4;
-+          } else {
-+            orig_dist += s_8b << 4;
-+          }
-+        }
++    const int64_t s_8b = s_orig >> (2 * bd_shift);
++    if ((s_orig << 6) < zmin * zmin) {
++      orig_dist += s_8b << 4;
++    } else {
++      int rm = 0;
++      int64_t dm = 0;
++      const int qstep = AOMMAX(p->dequant_QTX[1] >> (xd->bd - 5), 1);
++      av1_model_rd_from_var_lapndz(s_8b, n_log2, qstep, &rm, &dm);
++      const int64_t coded_rd = RDCOST(x->rdmult, rm, dm << 4);
++      const int64_t skip_rd = RDCOST(x->rdmult, 0, s_8b << 4);
++      if (coded_rd < skip_rd) {
++        orig_rate += rm;
++        orig_dist += dm << 4;
++      } else {
++        orig_dist += s_8b << 4;
 +      }
 +    }
 +  }
@@ -547,7 +239,7 @@ index 2ef2709966af3dafe371d3df7f7384325ea4be66..27f51ba509fa5690dbddc27f99d13df5
  static inline int is_same_gf_and_last_scale(AV1_COMMON *cm) {
    struct scale_factors *const sf_last = get_ref_scale_factors(cm, LAST_FRAME);
    struct scale_factors *const sf_golden =
-@@ -4477,6 +4993,7 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
+@@ -4477,6 +4685,7 @@ void av1_nonrd_pick_inter_mode_sb(AV1_COMP *cpi, TileDataEnc *tile_data,
  
    if (!is_inter_block(mi)) {
      mi->interp_filters = av1_broadcast_interp_filter(SWITCHABLE_FILTERS);
