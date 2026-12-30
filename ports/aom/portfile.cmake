@@ -46,10 +46,43 @@ if(VCPKG_TARGET_ARCHITECTURE STREQUAL "arm" AND VCPKG_TARGET_IS_LINUX)
     set(aom_target_cpu "-DENABLE_NEON=OFF")
 endif()
 
+# ASPIA BEGIN: added, clang-cl builds the library on Windows. The encoder is faster than with MSVC.
+vcpkg_cmake_get_vars(cmake_vars_file)
+include("${cmake_vars_file}")
+if(VCPKG_DETECTED_CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND NOT VCPKG_TARGET_IS_UWP)
+    vcpkg_find_acquire_program(CLANG)
+    get_filename_component(CLANG "${CLANG}" DIRECTORY)
+
+    if(VCPKG_TARGET_ARCHITECTURE STREQUAL "arm")
+        set(CLANG_TARGET "arm")
+    elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL "arm64")
+        set(CLANG_TARGET "aarch64")
+    elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL "x86")
+        set(CLANG_TARGET "i686")
+    elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL "x64")
+        set(CLANG_TARGET "x86_64")
+    else()
+        message(FATAL_ERROR "Unsupported target architecture")
+    endif()
+
+    string(APPEND VCPKG_DETECTED_CMAKE_CXX_FLAGS " --target=${CLANG_TARGET}-pc-windows-msvc")
+    string(APPEND VCPKG_DETECTED_CMAKE_C_FLAGS " --target=${CLANG_TARGET}-pc-windows-msvc")
+
+    # clang-cl does not know this flag of the triplets.
+    string(REPLACE "/volatileMetadata-" "" VCPKG_CXX_FLAGS_RELEASE "${VCPKG_CXX_FLAGS_RELEASE}")
+    string(REPLACE "/volatileMetadata-" "" VCPKG_C_FLAGS_RELEASE "${VCPKG_C_FLAGS_RELEASE}")
+
+    set(aom_clang_options
+        "-DCMAKE_CXX_COMPILER=${CLANG}/clang-cl.exe"
+        "-DCMAKE_C_COMPILER=${CLANG}/clang-cl.exe"
+        "-DCMAKE_CXX_FLAGS=${VCPKG_DETECTED_CMAKE_CXX_FLAGS}"
+        "-DCMAKE_C_FLAGS=${VCPKG_DETECTED_CMAKE_C_FLAGS}"
+    )
+endif()
+# ASPIA END
+
 # ASPIA BEGIN: added, the NDK does not have the default assembler of aom ("as").
 if(VCPKG_TARGET_IS_ANDROID AND VCPKG_TARGET_ARCHITECTURE MATCHES "^arm")
-    vcpkg_cmake_get_vars(cmake_vars_file)
-    include("${cmake_vars_file}")
     set(aom_asm_compiler "-DCMAKE_ASM_COMPILER=${VCPKG_DETECTED_CMAKE_C_COMPILER}")
 endif()
 # ASPIA END
@@ -58,6 +91,7 @@ vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
         ${aom_target_cpu}
+        ${aom_clang_options} # ASPIA: added, the options of clang-cl.
         ${aom_asm_compiler} # ASPIA: added, the assembler for Android.
         -DENABLE_APPS=OFF
         -DENABLE_DOCS=OFF
