@@ -15,6 +15,9 @@ vcpkg_from_git(
         aspia_rtc_ref_frame_costs.patch # https://aomedia-review.googlesource.com/c/aom/+/226061
         aspia_rtc_lookahead_copy.patch # https://aomedia-review.googlesource.com/c/aom/+/225521
         aspia_rtc_mode_cost_update.patch # https://aomedia-review.googlesource.com/c/aom/+/227141
+        # These two changes are ours. They add SIMD code, and they do not change the encoded video.
+        aspia_cdf_update_simd.patch
+        aspia_palette_simd.patch
         # ASPIA END
 )
 

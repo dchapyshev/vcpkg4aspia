@@ -1,0 +1,619 @@
+diff --git a/av1/av1.cmake b/av1/av1.cmake
+index 5f6e6b5..29b1d24 100644
+--- a/av1/av1.cmake
++++ b/av1/av1.cmake
+@@ -301,6 +301,7 @@ list(APPEND AOM_AV1_COMMON_INTRIN_SSSE3
+             "${AOM_ROOT}/av1/common/x86/av1_inv_txfm_ssse3.h"
+             "${AOM_ROOT}/av1/common/x86/cfl_ssse3.c"
+             "${AOM_ROOT}/av1/common/x86/jnt_convolve_ssse3.c"
++            "${AOM_ROOT}/av1/common/x86/palette_predictor_ssse3.c"
+             "${AOM_ROOT}/av1/common/x86/resize_ssse3.c")
+ 
+ # Fallbacks to support Valgrind on 32-bit x86
+@@ -353,6 +354,7 @@ list(APPEND AOM_AV1_ENCODER_INTRIN_SSE2
+             "${AOM_ROOT}/av1/encoder/x86/av1_fwd_txfm_sse2.h"
+             "${AOM_ROOT}/av1/encoder/x86/av1_k_means_sse2.c"
+             "${AOM_ROOT}/av1/encoder/x86/av1_quantize_sse2.c"
++            "${AOM_ROOT}/av1/encoder/x86/palette_context_sse2.c"
+             "${AOM_ROOT}/av1/encoder/x86/encodetxb_sse2.c"
+             "${AOM_ROOT}/av1/encoder/x86/error_intrin_sse2.c"
+             "${AOM_ROOT}/av1/encoder/x86/intra_mode_search_sse2.c"
+@@ -432,6 +434,7 @@ list(APPEND AOM_AV1_ENCODER_INTRIN_NEON
+             "${AOM_ROOT}/av1/encoder/arm/av1_error_neon.c"
+             "${AOM_ROOT}/av1/encoder/arm/av1_fwd_txfm2d_neon.c"
+             "${AOM_ROOT}/av1/encoder/arm/av1_k_means_neon.c"
++            "${AOM_ROOT}/av1/encoder/arm/palette_context_neon.c"
+             "${AOM_ROOT}/av1/encoder/arm/cnn_neon.c"
+             "${AOM_ROOT}/av1/encoder/arm/encodetxb_neon.c"
+             "${AOM_ROOT}/av1/encoder/arm/highbd_fwd_txfm_neon.c"
+@@ -477,6 +480,7 @@ list(APPEND AOM_AV1_COMMON_INTRIN_NEON
+             "${AOM_ROOT}/av1/common/arm/blend_a64_vmask_neon.c"
+             "${AOM_ROOT}/av1/common/arm/cdef_block_neon.c"
+             "${AOM_ROOT}/av1/common/arm/cfl_neon.c"
++            "${AOM_ROOT}/av1/common/arm/palette_predictor_neon.c"
+             "${AOM_ROOT}/av1/common/arm/compound_convolve_neon.c"
+             "${AOM_ROOT}/av1/common/arm/convolve_neon.c"
+             "${AOM_ROOT}/av1/common/arm/convolve_neon.h"
+diff --git a/av1/common/arm/palette_predictor_neon.c b/av1/common/arm/palette_predictor_neon.c
+new file mode 100644
+index 0000000..0661f22
+--- /dev/null
++++ b/av1/common/arm/palette_predictor_neon.c
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (c) 2026, Alliance for Open Media. All rights reserved.
++ *
++ * This source code is subject to the terms of the BSD 2 Clause License and
++ * the Alliance for Open Media Patent License 1.0. If the BSD 2 Clause License
++ * was not distributed with this source code in the LICENSE file, you can
++ * obtain it at www.aomedia.org/license/software. If the Alliance for Open
++ * Media Patent License 1.0 was not distributed with this source code in the
++ * PATENTS file, you can obtain it at www.aomedia.org/license/patent.
++ */
++
++#include <arm_neon.h>
++#include <assert.h>
++
++#include "config/aom_config.h"
++#include "config/av1_rtcd.h"
++
++#include "aom_dsp/arm/mem_neon.h"
++
++void av1_palette_predictor_neon(uint8_t *dst, ptrdiff_t dst_stride,
++                                const uint8_t *map, ptrdiff_t map_stride,
++                                const uint16_t *palette, int width,
++                                int height) {
++  // The palette has 8 colors, and each color is not more than 255.
++  const uint8x8_t colors = vmovn_u16(vld1q_u16(palette));
++  if (width >= 16) {
++    assert(width % 16 == 0);
++#if AOM_ARCH_AARCH64
++    const uint8x16_t table = vcombine_u8(colors, colors);
++#endif
++    do {
++      int c = 0;
++      do {
++        const uint8x16_t index = vld1q_u8(map + c);
++#if AOM_ARCH_AARCH64
++        vst1q_u8(dst + c, vqtbl1q_u8(table, index));
++#else
++        vst1q_u8(dst + c, vcombine_u8(vtbl1_u8(colors, vget_low_u8(index)),
++                                      vtbl1_u8(colors, vget_high_u8(index))));
++#endif
++        c += 16;
++      } while (c < width);
++      dst += dst_stride;
++      map += map_stride;
++    } while (--height != 0);
++  } else if (width == 8) {
++    do {
++      vst1_u8(dst, vtbl1_u8(colors, vld1_u8(map)));
++      dst += dst_stride;
++      map += map_stride;
++    } while (--height != 0);
++  } else {
++    assert(width == 4);
++    do {
++      store_u8_4x1(dst, vtbl1_u8(colors, load_u8_4x1(map)));
++      dst += dst_stride;
++      map += map_stride;
++    } while (--height != 0);
++  }
++}
+diff --git a/av1/common/av1_rtcd_defs.pl b/av1/common/av1_rtcd_defs.pl
+index 5324158..a65e8f5 100644
+--- a/av1/common/av1_rtcd_defs.pl
++++ b/av1/common/av1_rtcd_defs.pl
+@@ -141,6 +141,9 @@ if ((aom_config("CONFIG_REALTIME_ONLY") ne "yes") || (aom_config("CONFIG_AV1_DEC
+ }
+ 
+ # directional intra predictor functions
++add_proto qw/void av1_palette_predictor/, "uint8_t *dst, ptrdiff_t dst_stride, const uint8_t *map, ptrdiff_t map_stride, const uint16_t *palette, int width, int height";
++specialize qw/av1_palette_predictor ssse3 neon/;
++
+ add_proto qw/void av1_dr_prediction_z1/, "uint8_t *dst, ptrdiff_t stride, int bw, int bh, const uint8_t *above, const uint8_t *left, int upsample_above, int dx, int dy";
+ specialize qw/av1_dr_prediction_z1 sse4_1 avx2 neon/;
+ add_proto qw/void av1_dr_prediction_z2/, "uint8_t *dst, ptrdiff_t stride, int bw, int bh, const uint8_t *above, const uint8_t *left, int upsample_above, int upsample_left, int dx, int dy";
+@@ -515,6 +518,9 @@ if (aom_config("CONFIG_AV1_ENCODER") eq "yes") {
+ 
+   add_proto qw/void av1_quantize_b/, "const tran_low_t *coeff_ptr, intptr_t n_coeffs, const int16_t *zbin_ptr, const int16_t *round_ptr, const int16_t *quant_ptr, const int16_t *quant_shift_ptr, tran_low_t *qcoeff_ptr, tran_low_t *dqcoeff_ptr, const int16_t *dequant_ptr, uint16_t *eob_ptr, const int16_t *scan, const int16_t *iscan, const qm_val_t * qm_ptr, const qm_val_t * iqm_ptr, int log_scale";
+ 
++  add_proto qw/void av1_palette_color_context_row/, "const uint8_t *above, const uint8_t *cur, int n, uint8_t *out";
++  specialize qw/av1_palette_color_context_row sse2 neon/;
++
+   add_proto qw/void av1_calc_indices_dim1/, "const int16_t *data, const int16_t *centroids, uint8_t *indices, int64_t *total_dist, int n, int k";
+   specialize qw/av1_calc_indices_dim1 sse2 avx2 neon/;
+ 
+diff --git a/av1/common/reconintra.c b/av1/common/reconintra.c
+index 9400afd..b575183 100644
+--- a/av1/common/reconintra.c
++++ b/av1/common/reconintra.c
+@@ -2525,6 +2525,16 @@ static AOM_NOINLINE void highbd_build_non_directional_intra_predictors(
+ #endif  // CONFIG_AV1_HIGHBITDEPTH
+ 
+ // Out-of-line rare palette path to keep the intra facade stackless.
++void av1_palette_predictor_c(uint8_t *dst, ptrdiff_t dst_stride,
++                             const uint8_t *map, ptrdiff_t map_stride,
++                             const uint16_t *palette, int width, int height) {
++  for (int r = 0; r < height; ++r) {
++    for (int c = 0; c < width; ++c) dst[c] = (uint8_t)palette[map[c]];
++    dst += dst_stride;
++    map += map_stride;
++  }
++}
++
+ static AOM_NOINLINE void predict_palette_block(const MACROBLOCKD *xd, int wpx,
+                                                uint8_t *dst, int dst_stride,
+                                                int plane, int txwpx, int txhpx,
+@@ -2554,16 +2564,7 @@ static AOM_NOINLINE void predict_palette_block(const MACROBLOCKD *xd, int wpx,
+ #else
+   (void)is_hbd;
+ #endif  // CONFIG_AV1_HIGHBITDEPTH
+-  int r = txhpx;
+-  for (;;) {
+-    int c = 0;
+-    do {
+-      dst[c] = (uint8_t)palette[map_row[c]];
+-    } while (++c != txwpx);
+-    if (--r == 0) break;
+-    dst += dst_stride;
+-    map_row += wpx;
+-  }
++  av1_palette_predictor(dst, dst_stride, map_row, wpx, palette, txwpx, txhpx);
+ }
+ 
+ // Cross-file alignment invariant:
+diff --git a/av1/common/x86/palette_predictor_ssse3.c b/av1/common/x86/palette_predictor_ssse3.c
+new file mode 100644
+index 0000000..b278321
+--- /dev/null
++++ b/av1/common/x86/palette_predictor_ssse3.c
+@@ -0,0 +1,51 @@
++/*
++ * Copyright (c) 2026, Alliance for Open Media. All rights reserved.
++ *
++ * This source code is subject to the terms of the BSD 2 Clause License and
++ * the Alliance for Open Media Patent License 1.0. If the BSD 2 Clause License
++ * was not distributed with this source code in the LICENSE file, you can
++ * obtain it at www.aomedia.org/license/software. If the Alliance for Open
++ * Media Patent License 1.0 was not distributed with this source code in the
++ * PATENTS file, you can obtain it at www.aomedia.org/license/patent.
++ */
++
++#include <assert.h>
++#include <tmmintrin.h>  // SSSE3
++
++#include "config/av1_rtcd.h"
++
++#include "aom_dsp/x86/synonyms.h"
++
++void av1_palette_predictor_ssse3(uint8_t *dst, ptrdiff_t dst_stride,
++                                 const uint8_t *map, ptrdiff_t map_stride,
++                                 const uint16_t *palette, int width,
++                                 int height) {
++  // The palette has 8 colors, and each color is not more than 255.
++  const __m128i colors16 = xx_loadu_128(palette);
++  const __m128i colors = _mm_packus_epi16(colors16, colors16);
++  if (width >= 16) {
++    assert(width % 16 == 0);
++    do {
++      int c = 0;
++      do {
++        xx_storeu_128(dst + c, _mm_shuffle_epi8(colors, xx_loadu_128(map + c)));
++        c += 16;
++      } while (c < width);
++      dst += dst_stride;
++      map += map_stride;
++    } while (--height != 0);
++  } else if (width == 8) {
++    do {
++      xx_storel_64(dst, _mm_shuffle_epi8(colors, xx_loadl_64(map)));
++      dst += dst_stride;
++      map += map_stride;
++    } while (--height != 0);
++  } else {
++    assert(width == 4);
++    do {
++      xx_storel_32(dst, _mm_shuffle_epi8(colors, xx_loadl_32(map)));
++      dst += dst_stride;
++      map += map_stride;
++    } while (--height != 0);
++  }
++}
+diff --git a/av1/encoder/arm/palette_context_neon.c b/av1/encoder/arm/palette_context_neon.c
+new file mode 100644
+index 0000000..8b46594
+--- /dev/null
++++ b/av1/encoder/arm/palette_context_neon.c
+@@ -0,0 +1,113 @@
++/*
++ * Copyright (c) 2026, Alliance for Open Media. All rights reserved.
++ *
++ * This source code is subject to the terms of the BSD 2 Clause License and
++ * the Alliance for Open Media Patent License 1.0. If the BSD 2 Clause License
++ * was not distributed with this source code in the LICENSE file, you can
++ * obtain it at www.aomedia.org/license/software. If the Alliance for Open
++ * Media Patent License 1.0 was not distributed with this source code in the
++ * PATENTS file, you can obtain it at www.aomedia.org/license/patent.
++ */
++
++#include <arm_neon.h>
++#include <assert.h>
++
++#include "config/av1_rtcd.h"
++
++#include "aom_dsp/arm/mem_neon.h"
++
++// n0 is the left pixel, n1 is the pixel above, and n2 is the pixel above n0.
++// See palette_color_index_context_interior().
++static inline uint8x16_t color_context_neon(uint8x16_t n0, uint8x16_t n1,
++                                            uint8x16_t n2, uint8x16_t cur) {
++  const uint8x16_t one = vdupq_n_u8(1);
++  const uint8x16_t eq01 = vceqq_u8(n0, n1);
++  const uint8x16_t eq02 = vceqq_u8(n0, n2);
++  const uint8x16_t eq12 = vceqq_u8(n1, n2);
++  const uint8x16_t eq2 = vorrq_u8(eq02, eq12);
++  const uint8x16_t any_eq = vorrq_u8(eq01, eq2);
++
++  // 5 (all pixels are equal), 3 (n0 == n1), 2 (n2 is equal to n0 or n1), or 1.
++  // A context of 5 becomes 4.
++  uint8x16_t ctx = vsubq_u8(one, vaddq_u8(eq01, eq01));
++  ctx = vsubq_u8(ctx, vaddq_u8(eq02, eq12));
++  ctx = vminq_u8(ctx, vdupq_n_u8(4));
++
++  // cur is not equal to its neighbors: add the number of different neighbors
++  // that are more than cur.
++  const uint8x16_t gt0 = vcgtq_u8(n0, cur);
++  const uint8x16_t gt1 = vbicq_u8(vcgtq_u8(n1, cur), eq01);
++  const uint8x16_t gt2 = vbicq_u8(vcgtq_u8(n2, cur), eq2);
++  uint8x16_t idx = vsubq_u8(cur, vaddq_u8(vaddq_u8(gt0, gt1), gt2));
++
++  // cur is equal to n2 only.
++  idx = vbslq_u8(vceqq_u8(cur, n2), vaddq_u8(vdupq_n_u8(2), eq01), idx);
++  // cur is equal to n1, and not to n0.
++  const uint8x16_t idx1 = vorrq_u8(eq02, vbicq_u8(vcgtq_u8(n1, n0), any_eq));
++  idx = vbslq_u8(vceqq_u8(cur, n1), vandq_u8(idx1, one), idx);
++  // cur is equal to n0.
++  const uint8x16_t idx0 =
++      vorrq_u8(vbicq_u8(eq12, eq01), vbicq_u8(vcgtq_u8(n0, n1), any_eq));
++  idx = vbslq_u8(vceqq_u8(cur, n0), vandq_u8(idx0, one), idx);
++
++  return vorrq_u8(vshlq_n_u8(ctx, 3), idx);
++}
++
++// Loads 8 pixels into the low half. The high half is not used.
++static inline uint8x16_t load_half(const uint8_t *p) {
++  return vcombine_u8(vld1_u8(p), vdup_n_u8(0));
++}
++
++// Loads 4 pixels. The other elements are not used.
++static inline uint8x16_t load_quarter(const uint8_t *p) {
++  return vcombine_u8(load_u8_4x1(p), vdup_n_u8(0));
++}
++
++// Moves each pixel to the subsequent element. The first element becomes 0.
++static inline uint8x16_t shift_right_1(uint8x16_t v) {
++  return vextq_u8(vdupq_n_u8(0), v, 15);
++}
++
++void av1_palette_color_context_row_neon(const uint8_t *above,
++                                        const uint8_t *cur, int n,
++                                        uint8_t *out) {
++  assert(n >= 4 && n % 4 == 0);
++  int c = 0;
++  // The first pixels do not have a left pixel in memory.
++  if (n >= 16) {
++    const uint8x16_t a = vld1q_u8(above);
++    const uint8x16_t b = vld1q_u8(cur);
++    vst1q_u8(out, color_context_neon(shift_right_1(b), a, shift_right_1(a), b));
++    for (c = 16; c + 16 <= n; c += 16) {
++      vst1q_u8(out + c,
++               color_context_neon(vld1q_u8(cur + c - 1), vld1q_u8(above + c),
++                                  vld1q_u8(above + c - 1), vld1q_u8(cur + c)));
++    }
++  } else if (n >= 8) {
++    const uint8x16_t a = load_half(above);
++    const uint8x16_t b = load_half(cur);
++    vst1_u8(out, vget_low_u8(color_context_neon(shift_right_1(b), a,
++                                                shift_right_1(a), b)));
++    c = 8;
++  } else {
++    const uint8x16_t a = load_quarter(above);
++    const uint8x16_t b = load_quarter(cur);
++    store_u8_4x1(out, vget_low_u8(color_context_neon(shift_right_1(b), a,
++                                                     shift_right_1(a), b)));
++    c = 4;
++  }
++  if (c + 8 <= n) {
++    vst1_u8(out + c, vget_low_u8(color_context_neon(
++                         load_half(cur + c - 1), load_half(above + c),
++                         load_half(above + c - 1), load_half(cur + c))));
++    c += 8;
++  }
++  if (c < n) {
++    store_u8_4x1(out + c,
++                 vget_low_u8(color_context_neon(
++                     load_quarter(cur + c - 1), load_quarter(above + c),
++                     load_quarter(above + c - 1), load_quarter(cur + c))));
++  }
++  // The first pixel has only one neighbor, and its context is 0.
++  out[0] = (cur[0] == above[0]) ? 0 : cur[0] + (above[0] > cur[0]);
++}
+diff --git a/av1/encoder/tokenize.c b/av1/encoder/tokenize.c
+index a282d26..71a7c05 100644
+--- a/av1/encoder/tokenize.c
++++ b/av1/encoder/tokenize.c
+@@ -14,6 +14,8 @@
+ #include <stdio.h>
+ #include <string.h>
+ 
++#include "config/av1_rtcd.h"
++
+ #include "aom_mem/aom_mem.h"
+ 
+ #include "av1/common/entropy.h"
+@@ -27,39 +29,9 @@
+ #include "av1/encoder/rdopt.h"
+ #include "av1/encoder/tokenize.h"
+ 
+-static inline int av1_fast_palette_color_index_context_on_edge(
+-    const uint8_t *color_map, int stride, int r, int c, int *color_idx) {
+-  const bool has_left = (c - 1 >= 0);
+-  const bool has_above = (r - 1 >= 0);
+-  assert(r > 0 || c > 0);
+-  assert(has_above ^ has_left);
+-  assert(color_idx);
+-  (void)has_left;
+-
+-  const uint8_t color_neighbor = has_above
+-                                     ? color_map[(r - 1) * stride + (c - 0)]
+-                                     : color_map[(r - 0) * stride + (c - 1)];
+-  // If the neighbor color has higher index than current color index, then we
+-  // move up by 1.
+-  const uint8_t current_color = *color_idx = color_map[r * stride + c];
+-  if (color_neighbor > current_color) {
+-    (*color_idx)++;
+-  } else if (color_neighbor == current_color) {
+-    *color_idx = 0;
+-  }
+-
+-  // Get hash value of context.
+-  // The non-diagonal neighbors get a weight of 2.
+-  const uint8_t color_score = 2;
+-  const uint8_t hash_multiplier = 1;
+-  const uint8_t color_index_ctx_hash = color_score * hash_multiplier;
+-
+-  // Lookup context from hash.
+-  const int color_index_ctx =
+-      av1_palette_color_index_context_lookup[color_index_ctx_hash];
+-  assert(color_index_ctx == 0);
+-  (void)color_index_ctx;
+-  return 0;
++// The color index of a pixel that has only one neighbor. Its context is 0.
++static inline uint8_t palette_color_index_edge(uint8_t neighbor, uint8_t curr) {
++  return (curr == neighbor) ? 0 : curr + (neighbor > curr);
+ }
+ 
+ // Closed-form palette color index context and remapped symbol index for an
+@@ -102,25 +74,17 @@ static inline int palette_color_index_context_interior(uint8_t n0, uint8_t n1,
+   return 1;
+ }
+ 
+-// A faster version of av1_get_palette_color_index_context used by the encoder
+-// exploiting the fact that the encoder does not need to maintain a color order.
+-static inline int av1_fast_palette_color_index_context(const uint8_t *color_map,
+-                                                       int stride, int r, int c,
+-                                                       int *color_idx) {
+-  assert(r > 0 || c > 0);
+-
+-  const bool has_above = (r - 1 >= 0);
+-  const bool has_left = (c - 1 >= 0);
+-  assert(has_above || has_left);
+-  if (has_above ^ has_left) {
+-    return av1_fast_palette_color_index_context_on_edge(color_map, stride, r, c,
+-                                                        color_idx);
++// Finds the color context and the color index of each pixel of a row. above is
++// the row before cur. out[c] is (color_ctx << 3) | color_idx.
++void av1_palette_color_context_row_c(const uint8_t *above, const uint8_t *cur,
++                                     int n, uint8_t *out) {
++  out[0] = palette_color_index_edge(above[0], cur[0]);
++  for (int c = 1; c < n; ++c) {
++    int color_idx;
++    const int color_ctx = palette_color_index_context_interior(
++        cur[c - 1], above[c], above[c - 1], cur[c], &color_idx);
++    out[c] = (uint8_t)((color_ctx << 3) | color_idx);
+   }
+-
+-  return palette_color_index_context_interior(
+-      color_map[r * stride + (c - 1)], color_map[(r - 1) * stride + c],
+-      color_map[(r - 1) * stride + (c - 1)], color_map[r * stride + c],
+-      color_idx);
+ }
+ 
+ static void cost_and_tokenize_map(Av1ColorMapParam *param, TokenExtra **t,
+@@ -137,16 +101,31 @@ static void cost_and_tokenize_map(Av1ColorMapParam *param, TokenExtra **t,
+   (void)plane;
+   (void)counts;
+ 
++  uint8_t contexts[64 * 64];
++  const int stride = 64;
++  assert(rows <= 64 && cols <= 64);
++  for (int c = 1; c < cols; ++c) {
++    contexts[c] = palette_color_index_edge(color_map[c - 1], color_map[c]);
++  }
++  for (int r = 1; r < rows; ++r) {
++    const uint8_t *const row = color_map + r * plane_block_width;
++    av1_palette_color_context_row(row - plane_block_width, row, cols,
++                                  contexts + r * stride);
++  }
++
++  TokenExtra *token = *t;
+   for (int k = 1; k < rows + cols - 1; ++k) {
+-    for (int j = AOMMIN(k, cols - 1); j >= AOMMAX(0, k - rows + 1); --j) {
+-      int i = k - j;
+-      int color_new_idx;
+-      const int color_ctx = av1_fast_palette_color_index_context(
+-          color_map, plane_block_width, i, j, &color_new_idx);
+-      assert(color_new_idx >= 0 && color_new_idx < n);
+-      (*t)->token = color_new_idx;
+-      (*t)->color_ctx = color_ctx;
+-      ++(*t);
++    const int first = AOMMIN(k, cols - 1);
++    const int last = AOMMAX(0, k - rows + 1);
++    const uint8_t *context = contexts + (k - first) * stride + first;
++    for (int j = first; j >= last; --j) {
++      const int color_new_idx = *context & 7;
++      const int color_ctx = *context >> 3;
++      context += stride - 1;
++      assert(color_new_idx < n);
++      token->token = color_new_idx;
++      token->color_ctx = color_ctx;
++      ++token;
+       if (allow_update_cdf)
+         update_cdf(map_cdf[palette_size_idx][color_ctx], color_new_idx, n);
+ #if CONFIG_ENTROPY_STATS
+@@ -160,6 +139,7 @@ static void cost_and_tokenize_map(Av1ColorMapParam *param, TokenExtra **t,
+ #endif
+     }
+   }
++  *t = token;
+ }
+ 
+ static void get_palette_params(const MACROBLOCK *const x, int plane,
+@@ -224,18 +204,10 @@ int av1_cost_color_map(const MACROBLOCK *const x, int plane, BLOCK_SIZE bsize,
+   const uint8_t *above = color_map;
+   for (int r = 1; r < rows; ++r) {
+     const uint8_t *const row = above + stride;
+-    uint8_t n2 = above[0];
+-    n0 = row[0];
+-    this_rate += cost_tab[0][(n0 == n2) ? 0 : n0 + (n2 > n0)];
+-    for (int c = 1; c < cols; ++c) {
+-      const uint8_t curr = row[c];
+-      const uint8_t n1 = above[c];
+-      int color_idx;
+-      const int color_ctx =
+-          palette_color_index_context_interior(n0, n1, n2, curr, &color_idx);
+-      this_rate += cost_tab[color_ctx][color_idx];
+-      n0 = curr;
+-      n2 = n1;
++    uint8_t contexts[64];
++    av1_palette_color_context_row(above, row, cols, contexts);
++    for (int c = 0; c < cols; ++c) {
++      this_rate += cost_tab[contexts[c] >> 3][contexts[c] & 7];
+     }
+     above = row;
+   }
+diff --git a/av1/encoder/x86/palette_context_sse2.c b/av1/encoder/x86/palette_context_sse2.c
+new file mode 100644
+index 0000000..1aeb38a
+--- /dev/null
++++ b/av1/encoder/x86/palette_context_sse2.c
+@@ -0,0 +1,108 @@
++/*
++ * Copyright (c) 2026, Alliance for Open Media. All rights reserved.
++ *
++ * This source code is subject to the terms of the BSD 2 Clause License and
++ * the Alliance for Open Media Patent License 1.0. If the BSD 2 Clause License
++ * was not distributed with this source code in the LICENSE file, you can
++ * obtain it at www.aomedia.org/license/software. If the Alliance for Open
++ * Media Patent License 1.0 was not distributed with this source code in the
++ * PATENTS file, you can obtain it at www.aomedia.org/license/patent.
++ */
++
++#include <assert.h>
++#include <emmintrin.h>  // SSE2
++
++#include "config/av1_rtcd.h"
++
++#include "aom_dsp/x86/synonyms.h"
++
++static inline __m128i select_sse2(__m128i mask, __m128i a, __m128i b) {
++  return _mm_or_si128(_mm_and_si128(mask, a), _mm_andnot_si128(mask, b));
++}
++
++// n0 is the left pixel, n1 is the pixel above, and n2 is the pixel above n0.
++// See palette_color_index_context_interior().
++static inline __m128i color_context_sse2(__m128i n0, __m128i n1, __m128i n2,
++                                         __m128i cur) {
++  const __m128i one = _mm_set1_epi8(1);
++  const __m128i eq01 = _mm_cmpeq_epi8(n0, n1);
++  const __m128i eq02 = _mm_cmpeq_epi8(n0, n2);
++  const __m128i eq12 = _mm_cmpeq_epi8(n1, n2);
++  const __m128i eq2 = _mm_or_si128(eq02, eq12);
++  const __m128i any_eq = _mm_or_si128(eq01, eq2);
++
++  // 5 (all pixels are equal), 3 (n0 == n1), 2 (n2 is equal to n0 or n1), or 1.
++  // A context of 5 becomes 4.
++  __m128i ctx = _mm_sub_epi8(one, _mm_add_epi8(eq01, eq01));
++  ctx = _mm_sub_epi8(ctx, _mm_add_epi8(eq02, eq12));
++  ctx = _mm_min_epu8(ctx, _mm_set1_epi8(4));
++
++  // cur is not equal to its neighbors: add the number of different neighbors
++  // that are more than cur.
++  const __m128i gt0 = _mm_cmpgt_epi8(n0, cur);
++  const __m128i gt1 = _mm_andnot_si128(eq01, _mm_cmpgt_epi8(n1, cur));
++  const __m128i gt2 = _mm_andnot_si128(eq2, _mm_cmpgt_epi8(n2, cur));
++  __m128i idx = _mm_sub_epi8(cur, _mm_add_epi8(_mm_add_epi8(gt0, gt1), gt2));
++
++  // cur is equal to n2 only.
++  idx = select_sse2(_mm_cmpeq_epi8(cur, n2),
++                    _mm_add_epi8(_mm_set1_epi8(2), eq01), idx);
++  // cur is equal to n1, and not to n0.
++  const __m128i idx1 =
++      _mm_or_si128(eq02, _mm_andnot_si128(any_eq, _mm_cmpgt_epi8(n1, n0)));
++  idx = select_sse2(_mm_cmpeq_epi8(cur, n1), _mm_and_si128(idx1, one), idx);
++  // cur is equal to n0.
++  const __m128i idx0 =
++      _mm_or_si128(_mm_andnot_si128(eq01, eq12),
++                   _mm_andnot_si128(any_eq, _mm_cmpgt_epi8(n0, n1)));
++  idx = select_sse2(_mm_cmpeq_epi8(cur, n0), _mm_and_si128(idx0, one), idx);
++
++  return _mm_or_si128(_mm_slli_epi16(ctx, 3), idx);
++}
++
++void av1_palette_color_context_row_sse2(const uint8_t *above,
++                                        const uint8_t *cur, int n,
++                                        uint8_t *out) {
++  assert(n >= 4 && n % 4 == 0);
++  int c = 0;
++  // The first pixels do not have a left pixel in memory.
++  if (n >= 16) {
++    const __m128i a = xx_loadu_128(above);
++    const __m128i b = xx_loadu_128(cur);
++    xx_storeu_128(out, color_context_sse2(_mm_slli_si128(b, 1), a,
++                                          _mm_slli_si128(a, 1), b));
++    for (c = 16; c + 16 <= n; c += 16) {
++      xx_storeu_128(out + c, color_context_sse2(xx_loadu_128(cur + c - 1),
++                                                xx_loadu_128(above + c),
++                                                xx_loadu_128(above + c - 1),
++                                                xx_loadu_128(cur + c)));
++    }
++  } else if (n >= 8) {
++    const __m128i a = xx_loadl_64(above);
++    const __m128i b = xx_loadl_64(cur);
++    xx_storel_64(out, color_context_sse2(_mm_slli_si128(b, 1), a,
++                                         _mm_slli_si128(a, 1), b));
++    c = 8;
++  } else {
++    const __m128i a = xx_loadl_32(above);
++    const __m128i b = xx_loadl_32(cur);
++    xx_storel_32(out, color_context_sse2(_mm_slli_si128(b, 1), a,
++                                         _mm_slli_si128(a, 1), b));
++    c = 4;
++  }
++  if (c + 8 <= n) {
++    xx_storel_64(
++        out + c,
++        color_context_sse2(xx_loadl_64(cur + c - 1), xx_loadl_64(above + c),
++                           xx_loadl_64(above + c - 1), xx_loadl_64(cur + c)));
++    c += 8;
++  }
++  if (c < n) {
++    xx_storel_32(
++        out + c,
++        color_context_sse2(xx_loadl_32(cur + c - 1), xx_loadl_32(above + c),
++                           xx_loadl_32(above + c - 1), xx_loadl_32(cur + c)));
++  }
++  // The first pixel has only one neighbor, and its context is 0.
++  out[0] = (cur[0] == above[0]) ? 0 : cur[0] + (above[0] > cur[0]);
++}

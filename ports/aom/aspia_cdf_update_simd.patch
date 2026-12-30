@@ -1,0 +1,113 @@
+diff --git a/aom_dsp/prob.h b/aom_dsp/prob.h
+index 5d6903c..42a2d63 100644
+--- a/aom_dsp/prob.h
++++ b/aom_dsp/prob.h
+@@ -22,6 +22,12 @@
+ #include "aom_ports/bitops.h"
+ #include "aom_ports/mem.h"
+ 
++#if AOM_ARCH_X86_64 && HAVE_SSE2
++#include <emmintrin.h>
++#elif AOM_ARCH_AARCH64 && HAVE_NEON
++#include <arm_neon.h>
++#endif
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -107,6 +113,75 @@ static inline uint8_t get_prob(unsigned int num, unsigned int den) {
+   }
+ }
+ 
++#if AOM_ARCH_X86_64 && HAVE_SSE2
++#define AOM_UPDATE_CDF_SIMD 1
++
++// Updates the first 4 or 8 elements of p. index is less than val for the
++// elements that become larger.
++static inline __m128i update_cdf_sse2(__m128i p, __m128i index, __m128i val,
++                                      __m128i rate) {
++  const __m128i top = _mm_set1_epi16((int16_t)CDF_PROB_TOP);
++  const __m128i is_up = _mm_cmplt_epi16(index, val);
++  const __m128i up = _mm_srl_epi16(_mm_sub_epi16(top, p), rate);
++  const __m128i down = _mm_srl_epi16(p, rate);
++  return _mm_sub_epi16(_mm_add_epi16(p, _mm_and_si128(is_up, up)),
++                       _mm_andnot_si128(is_up, down));
++}
++
++// Updates the elements in groups of 8 and 4. Gives the number of the updated
++// elements.
++static inline int update_cdf_simd(aom_cdf_prob *cdf, int val, int nsymbs,
++                                  int rate) {
++  const __m128i v = _mm_set1_epi16((int16_t)val);
++  const __m128i r = _mm_cvtsi32_si128(rate);
++  __m128i index = _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7);
++  int i = 0;
++  for (; i + 8 <= nsymbs; i += 8) {
++    const __m128i p = _mm_loadu_si128((const __m128i *)(cdf + i));
++    _mm_storeu_si128((__m128i *)(cdf + i), update_cdf_sse2(p, index, v, r));
++    index = _mm_add_epi16(index, _mm_set1_epi16(8));
++  }
++  if (i + 4 <= nsymbs) {
++    const __m128i p = _mm_loadl_epi64((const __m128i *)(cdf + i));
++    _mm_storel_epi64((__m128i *)(cdf + i), update_cdf_sse2(p, index, v, r));
++    i += 4;
++  }
++  return i;
++}
++#elif AOM_ARCH_AARCH64 && HAVE_NEON
++#define AOM_UPDATE_CDF_SIMD 1
++
++// Updates the elements in groups of 8 and 4. Gives the number of the updated
++// elements.
++static inline int update_cdf_simd(aom_cdf_prob *cdf, int val, int nsymbs,
++                                  int rate) {
++  static const uint16_t kIndex[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
++  const uint16x8_t top = vdupq_n_u16(CDF_PROB_TOP);
++  const uint16x8_t v = vdupq_n_u16((uint16_t)val);
++  const int16x8_t shift = vdupq_n_s16((int16_t)-rate);
++  uint16x8_t index = vld1q_u16(kIndex);
++  int i = 0;
++  for (; i + 8 <= nsymbs; i += 8) {
++    const uint16x8_t p = vld1q_u16(cdf + i);
++    const uint16x8_t up = vaddq_u16(p, vshlq_u16(vsubq_u16(top, p), shift));
++    const uint16x8_t down = vsubq_u16(p, vshlq_u16(p, shift));
++    vst1q_u16(cdf + i, vbslq_u16(vcltq_u16(index, v), up, down));
++    index = vaddq_u16(index, vdupq_n_u16(8));
++  }
++  if (i + 4 <= nsymbs) {
++    const uint16x4_t p = vld1_u16(cdf + i);
++    const int16x4_t s = vget_low_s16(shift);
++    const uint16x4_t up =
++        vadd_u16(p, vshl_u16(vsub_u16(vget_low_u16(top), p), s));
++    const uint16x4_t down = vsub_u16(p, vshl_u16(p, s));
++    vst1_u16(cdf + i, vbsl_u16(vclt_u16(vget_low_u16(index), vget_low_u16(v)),
++                               up, down));
++    i += 4;
++  }
++  return i;
++}
++#endif
++
+ static inline void update_cdf(aom_cdf_prob *cdf, int8_t val, int nsymbs) {
+   assert(nsymbs < 17);
+   const int count = cdf[nsymbs];
+@@ -127,12 +202,17 @@ static inline void update_cdf(aom_cdf_prob *cdf, int8_t val, int nsymbs) {
+   const int rate = 4 + (count >> 4) + (nsymbs > 3);
+ 
+   int i = 0;
+-  do {
++#if AOM_UPDATE_CDF_SIMD
++  // The groups can include cdf[nsymbs - 1]. This element is always 0, and it
++  // stays 0, because val is less than nsymbs.
++  if (nsymbs >= 4) i = update_cdf_simd(cdf, val, nsymbs, rate);
++#endif
++  for (; i < nsymbs - 1; ++i) {
+     // Compute both and select, a branch on val is hard to predict.
+     const int up = cdf[i] + ((CDF_PROB_TOP - cdf[i]) >> rate);
+     const int down = cdf[i] - (cdf[i] >> rate);
+     cdf[i] = (aom_cdf_prob)(i < val ? up : down);
+-  } while (++i < nsymbs - 1);
++  }
+   cdf[nsymbs] += (count < 32);
+ }
+ 
