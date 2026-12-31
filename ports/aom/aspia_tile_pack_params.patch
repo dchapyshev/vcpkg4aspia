@@ -383,9 +383,9 @@ index e8dfeb4..72cc7cb 100644
  typedef struct ThreadData {
    MACROBLOCK mb;
    MvCosts *mv_costs_alloc;
-@@ -1525,6 +1534,8 @@ typedef struct ThreadData {
-   // Lazily allocated reusable superblock PC_TREE arena.
-   struct PcTreeArena *sb_pc_arena;
+@@ -1531,6 +1540,8 @@ typedef struct ThreadData {
+   struct IntraDirectRollback *intra_direct_rollback;
+ #endif
  #endif
 +  // Frame values for the tile this thread packs.
 +  const TilePackParams *pack_params;

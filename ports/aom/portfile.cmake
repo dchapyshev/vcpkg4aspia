@@ -2,9 +2,9 @@ vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
     URL "https://aomedia.googlesource.com/aom"
     # ASPIA BEGIN: was the release 3.15.3 (b141d9c45db236335351c8a4b2a14b3ade27c937) with FETCH_REF.
-    # This is the last commit of main on 2026-12-30. It encodes screen content more quickly, and no
+    # This is the last commit of main on 2026-12-31. It encodes screen content more quickly, and no
     # release has these changes.
-    REF 533ba0fe0e43b9460938e573b2c78212fa64570d
+    REF 1ac0eace3fe5dfe4ce32421573ac4c4cc528306c
     # ASPIA END
     HEAD_REF main
     PATCHES
